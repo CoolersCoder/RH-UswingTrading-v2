@@ -101,59 +101,35 @@ def last_date(symbol: Optional[str] = None) -> Optional[str]:
 
 
 def _fetch_batch(symbols: List[str], start: str, end: str) -> Dict[str, pd.DataFrame]:
-    """一次 yfinance 调用拉多标的完整 OHLCV -> {SYMBOL: df}。auto_adjust=True（复权）。"""
-    import yfinance as yf
+    """兼容入口 (backfill 脚本用): 直连 yfinance provider, 不走降级链。"""
+    from .providers.yfinance_p import YFinanceProvider
 
-    yf_syms = {s.upper(): s.upper().replace(".", "-") for s in symbols if s}
-    if not yf_syms:
-        return {}
-    raw = yf.download(
-        list(yf_syms.values()), start=start, end=end, interval="1d",
-        auto_adjust=True, progress=False, group_by="column",
-    )
-    if raw is None or getattr(raw, "empty", True):
-        return {}
-    multi = getattr(raw.columns, "nlevels", 1) > 1
-    out: Dict[str, pd.DataFrame] = {}
-    for sym, yfs in yf_syms.items():
-        try:
-            if multi:
-                cols = {k.lower(): raw[k][yfs] for k in ("Open", "High", "Low", "Close", "Volume")}
-            else:
-                cols = {k.lower(): raw[k] for k in ("Open", "High", "Low", "Close", "Volume")}
-        except (KeyError, IndexError):
-            continue
-        sub = pd.DataFrame(cols).dropna(subset=["close"])
-        if len(sub):
-            out[sym] = sub
-    return out
+    return YFinanceProvider().fetch_daily(list(symbols), start, end)
 
 
 def capture_batch(
     symbols: Iterable[str], lookback_days: int = 30, end: Optional[str] = None
 ) -> Dict:
-    """增量批量捕获: 默认只拉最近 30 天补差（13 年存量已由 copy_bars 灌入）。
-    分片 100 个/批, 避免 yfinance 单请求过大被限流。"""
+    """增量批量捕获: 走多源降级链 (yfinance → databento → alpaca)。
+
+    默认只拉最近 30 天补差（13 年存量已由 copy_bars/backfill 灌入）。
+    每级的限流防御/拆股防护/量能置空策略见 providers/ 各模块。"""
+    from .providers import get_chain
+
     end = end or today_str()
     end_excl = (datetime.strptime(end, "%Y-%m-%d").date() + timedelta(days=1)).strftime("%Y-%m-%d")
     start = (datetime.strptime(end, "%Y-%m-%d").date() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
     uniq = list(dict.fromkeys(s.upper() for s in symbols if s))
+
+    bymap, source, missing = get_chain().fetch_daily(uniq, start, end_excl)
     written = 0
-    captured = 0
-    failed: List[str] = []
-    for i in range(0, len(uniq), 100):
-        chunk = uniq[i : i + 100]
-        try:
-            bymap = _fetch_batch(chunk, start, end_excl)
-        except Exception:  # noqa: BLE001 — 单批失败不中止整轮
-            failed.extend(chunk)
-            continue
-        for sym, df in bymap.items():
-            written += upsert_df(sym, df, source="yfinance_batch")
-            captured += 1
-        failed.extend([s for s in chunk if s not in bymap])
-    return {"symbols": len(uniq), "captured": captured, "bars_written": written,
-            "failed": failed[:50], "start": start, "end": end}
+    by_provider: Dict[str, int] = {}
+    for sym, df in bymap.items():
+        src = source.get(sym, "unknown")
+        written += upsert_df(sym, df, source=src)
+        by_provider[src] = by_provider.get(src, 0) + 1
+    return {"symbols": len(uniq), "captured": len(bymap), "bars_written": written,
+            "by_provider": by_provider, "failed": missing[:50], "start": start, "end": end}
 
 
 def mark_membership(

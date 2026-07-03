@@ -82,6 +82,12 @@ MIN_DOLLAR_VOL = _num("MIN_DOLLAR_VOL", 50_000_000)
 # ---- 大盘状态 ----
 REGIME_DIST_DAY_THROTTLE = _int("REGIME_DIST_DAY_THROTTLE", 5)
 
+# ---- 日线数据源降级链 (yfinance 有限流风险 → databento 全市场量 → alpaca 只存价格) ----
+DAILY_BARS_PROVIDERS = [s.strip() for s in
+                        _str("DAILY_BARS_PROVIDERS", "yfinance,databento,alpaca").split(",") if s.strip()]
+DATABENTO_API_KEY = _str("DATABENTO_API_KEY")
+DATABENTO_DATASET = _str("DATABENTO_DATASET", "EQUS.SUMMARY")
+
 # ---- 可选 AI / 通知 ----
 OPENROUTER_API_KEY = _str("OPENROUTER_API_KEY")
 OPENROUTER_MODEL = _str("OPENROUTER_MODEL", "deepseek/deepseek-chat")

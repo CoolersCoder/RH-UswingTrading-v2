@@ -28,6 +28,8 @@
 
 - ✅ Phase 0 脚手架 + 数据 (bars 238 万行, 796 标的, 2013→今)
 - ✅ Phase 1 回测闸门 —— **78 组参数无一通过, 详见 strategy.md, 这是诚实记录不是故障**
-- ✅ Phase 2 执行层 + 网页 (39 单测全绿, 双服务联调通过)
-- ⏳ Phase 3 纸面前向测试 —— **等待用户提供专用 Alpaca paper 密钥** (`.env` 填 `APCA_API_KEY/SECRET`)
+- ✅ Phase 2 执行层 + 网页 (43 单测全绿); 专用 paper 账户已连接 (净值 $100k)
+- ✅ launchd 常驻 (开机自启/崩溃自动拉起, kill -9 实测复活) + 每日备份 + 时停兜底
+- ✅ 多源数据链: yfinance(限流防御) → databento(全市场量, 密钥已实测) → alpaca(价格兜底)
+- ⏳ Phase 3 纸面前向测试 —— 下一开盘日 (2026-07-06 周一, 7/4 假期) 自动开跑
 - 实盘晋级标准: 见网页 /equity 记分卡或 `GET /api/pnl/scorecard`

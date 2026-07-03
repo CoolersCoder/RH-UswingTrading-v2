@@ -52,11 +52,44 @@ def tick() -> dict:
         out["breaker_error"] = str(exc)
 
     try:
+        out["time_stop_backstop"] = _time_stop_backstop(broker, day)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("time_stop_backstop failed")
+        out["time_stop_error"] = str(exc)
+
+    try:
         _update_marks(broker)
     except Exception:  # noqa: BLE001
         log.exception("update_marks failed")
 
     return out
+
+
+def _time_stop_backstop(broker, day: str) -> dict:
+    """时间止损兜底: 15:50 定时任务是单点, 若错过 (进程重启/机器休眠),
+    每个 tick 在 15:45 后或对「已逾期」持仓补刀。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from . import executor as executor_mod
+
+    if not broker.is_market_open():
+        return {"closed": []}
+    now_et = datetime.now(ZoneInfo("America/New_York"))
+    late_today = (now_et.hour, now_et.minute) >= (15, 45)
+    closed = []
+    for pos in store.open_positions():
+        due = pos.get("time_stop_date") or "9999"
+        if due < day or (due == day and late_today):
+            try:
+                executor_mod.manual_close(pos["id"], reason="time_stop")
+                closed.append(pos["symbol"])
+                if due < day:
+                    notify.alert(f"逾期时间止损补刀: {pos['symbol']} (应于 {due} 平仓)",
+                                 subject="swing2 时停兜底")
+            except Exception as exc:  # noqa: BLE001
+                log.error("time stop backstop %s failed: %s", pos["symbol"], exc)
+    return {"closed": closed}
 
 
 # ---------------------------------------------------------------- fills

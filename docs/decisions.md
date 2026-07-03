@@ -58,9 +58,14 @@ v2 站在三个旧项目的尸体和肩膀上。每条决策都有出处。
 
 ## 已知债务 / 未来工作
 
+- [x] ~~launchd 常驻部署~~ → scripts/install_launchd.sh (2026-07-03, 含 FD 8192 + KeepAlive 实测)
+- [x] ~~yfinance 单点依赖~~ → backend/app/providers/ 降级链 (2026-07-03):
+      yfinance(限流防御:重试+退避+熔断) → databento EQUS.SUMMARY(全市场真实量,
+      未复权带拆股防护, 分红日微漂移由周度 yfinance 全量刷新治愈) → alpaca(复权价
+      但 IEX 量置 NULL, 量能信号自动降级不误触发)。移植自 UswingTrader data/。
+- [x] ~~时间止损单点~~ → monitor tick 15:45 后兜底 + 逾期持仓补刀告警 (2026-07-03)
+- [x] ~~备份周度→每日~~ → 每交易日 17:30 在线 .backup 保留 14 份 (2026-07-03)
+- [ ] 滑点报告: 对比 plans.signal_close vs trades 实际成交价, 验证 3bps 成本假设 (纸面两周后)。
 - [ ] 纸面阶段结束后: 用 positions.entry_features 做形态×市况归因 (30+ 笔后)。
-- [ ] yfinance 单点依赖: 已有 Alpaca 兜底持仓名价格; 如断供可接 Databento
-      (UswingTrader 有现成 provider 抽象可移植)。
 - [ ] regime_snapshots 只有单日快照, 未来可加历史回看页。
-- [ ] 前端移动端只有侧边导航隐藏 (md:flex), 手机端底部导航未做。
-- [ ] launchd 常驻部署未配置 (现用 run.sh); 参考 v1 的 plist + FD limit 8192 教训。
+- [ ] 前端移动端只有侧边导航隐藏 (md:flex), 手机端底部导航未做; 告警只有邮件。

@@ -8,6 +8,13 @@ BACKEND_PORT="${APP_PORT:-8500}"
 WEB_PORT="${WEB_PORT:-8501}"
 mkdir -p logs
 
+# launchd 托管时拒绝手动启动 (双实例 = 双监控器抢账户, v1 事故)。ALLOW_MANUAL_RUN=1 逃生。
+if launchctl print "gui/$(id -u)/com.swing2.backend" &>/dev/null && [ "${ALLOW_MANUAL_RUN:-0}" != "1" ]; then
+  echo "服务由 launchd 托管中, 请用: launchctl kickstart -k gui/\$(id -u)/com.swing2.backend" >&2
+  echo "(确要手动跑: ALLOW_MANUAL_RUN=1 ./run.sh — 先 bootout 卸载 launchd 服务)" >&2
+  exit 1
+fi
+
 kill_port() {
   local pids
   pids=$(lsof -ti tcp:"$1" 2>/dev/null || true)

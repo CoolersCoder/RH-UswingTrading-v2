@@ -26,11 +26,30 @@ backend/.venv/bin/python scripts/backfill_bars.py   # yfinance 全量回填 (~2�
 ./run.sh     # 后端 :8500 + 前端 :8501
 ```
 
+## 生产部署 (launchd 常驻, 当前方式)
+
+```bash
+./scripts/install_launchd.sh   # 安装/更新 (幂等; 会先停手动进程再接管)
+```
+
+装好后**开机自启、崩溃自动拉起** (已实测 kill -9 后 ~6 秒复活)。管理命令:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.swing2.backend   # 重启后端 (改 .env 后用这个)
+launchctl kickstart -k gui/$(id -u)/com.swing2.web       # 重启前端
+launchctl bootout gui/$(id -u)/com.swing2.backend        # 卸载 (之后才能 ./run.sh 手动跑)
+```
+
+注意: launchd 托管期间 `./run.sh` 会拒绝启动 (防双实例双监控器, v1 事故);
+改前端代码要先 `cd web && npm run build` 再 kickstart web。
+Mac 休眠时作业不跑, 唤醒后 5 分钟宽限内的 monitor tick 会补 (时停另有兜底);
+交易时段建议系统设置里关掉自动休眠 (或 `caffeinate -s`)。
+
 ## 日常操作
 
 | 操作 | 命令 |
 |---|---|
-| 启动/停止 | `./run.sh` / `./stop.sh` |
+| 启动/停止 (仅未装 launchd 时) | `./run.sh` / `./stop.sh` |
 | 看日志 | `tail -f logs/backend.log` `logs/web.log` |
 | 健康检查 | `curl :8500/healthz` (必须回 `"service":"swing2"`) |
 | 数据健康 | `curl :8500/api/admin/data-health` |
@@ -64,13 +83,13 @@ backend/.venv/bin/python scripts/backfill_bars.py   # yfinance 全量回填 (~2�
 | /api/risk account=null | `.env` 没配 APCA 密钥, 或密钥失效 (curl Alpaca /v2/account 验证) |
 | 盘前无候选 | 正常! 看 /api/regime — risk_off 就是不交易; 或当日无形态命中 |
 | 裸仓告警邮件 | monitor 已自愈; 去 Alpaca 后台核对该标的挂单, 查 orders 表 role=heal* |
-| yfinance 拉数失败 | 重试 `POST /api/admin/backfill-bars`; 持仓名价格有 Alpaca 兜底 |
+| yfinance 拉数失败/被限流 | 自动降级: yfinance(重试+熔断) → databento(全市场量) → alpaca(只存价格)。看 backend.log 里 "provider X 供给 N" |
 | 时钟不对/作业没跑 | 调度用 America/New_York; `curl :8500/api/admin/jobs` 看 next_run |
 | DB 锁 | WAL 模式 + busy_timeout 30s; 若长锁, 找到并杀掉重复后端进程 (只允许一个!) |
 
 ## 备份
 
-周日 18:00 自动备份到 `data/backups/swing2-YYYYMMDD.db` (保留 14 份)。
+每个交易日 17:30 ET 在线备份到 `data/backups/swing2-YYYYMMDD.db` (保留 14 份, 不锁写入)。
 手动: `sqlite3 data/swing2.db ".backup data/backups/manual.db"`。
 
 ## 安全边界

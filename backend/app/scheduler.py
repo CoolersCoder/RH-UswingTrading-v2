@@ -14,7 +14,6 @@ TRADE_MODE=confirm 时 premarket 只写 proposed 计划 (等网页批准), 10:30
 from __future__ import annotations
 
 import logging
-import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -91,20 +90,35 @@ def job_eod() -> dict:
     return out
 
 
+def job_backup() -> dict:
+    """每日 DB 备份 (在线 .backup, 保留 14 份) —— K线可重拉, 交易台账丢了没处哭。"""
+    import sqlite3
+
+    backup_dir = Path(config.DB_PATH).parent / "backups"
+    backup_dir.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d")
+    dest = backup_dir / f"swing2-{stamp}.db"
+    src = sqlite3.connect(config.DB_PATH)
+    try:
+        dst = sqlite3.connect(dest)
+        with dst:
+            src.backup(dst)  # 在线备份, 不锁写入
+        dst.close()
+    finally:
+        src.close()
+    backups = sorted(backup_dir.glob("swing2-*.db"))
+    for old in backups[:-14]:
+        old.unlink()
+    return {"backup": str(dest), "kept": min(len(backups), 14)}
+
+
 def job_weekly() -> dict:
-    """周日: 全量增量刷新 + 宇宙/行业更新 + DB 备份。"""
+    """周日: 全量增量刷新 + 宇宙/行业更新 (备份已由每日作业负责)。"""
     syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
     cap = bars.capture_batch(syms, lookback_days=30)
     universe.sp500_universe(refresh_days=0)
     universe.sectors(refresh_days=0)
-    backup_dir = Path(config.DB_PATH).parent / "backups"
-    backup_dir.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d")
-    shutil.copy2(config.DB_PATH, backup_dir / f"swing2-{stamp}.db")
-    backups = sorted(backup_dir.glob("swing2-*.db"))
-    for old in backups[:-14]:
-        old.unlink()
-    return {"captured": cap.get("captured"), "backup": str(backup_dir / f"swing2-{stamp}.db")}
+    return {"captured": cap.get("captured"), "by_provider": cap.get("by_provider")}
 
 
 def start() -> None:
@@ -125,6 +139,8 @@ def start() -> None:
                 id="time_stop", misfire_grace_time=300)
     sch.add_job(job_eod, CronTrigger(day_of_week=wd, hour=16, minute=15, timezone=_TZ),
                 id="eod", misfire_grace_time=3600)
+    sch.add_job(job_backup, CronTrigger(day_of_week=wd, hour=17, minute=30, timezone=_TZ),
+                id="backup", misfire_grace_time=7200)
     sch.add_job(job_weekly, CronTrigger(day_of_week="sun", hour=18, minute=0, timezone=_TZ),
                 id="weekly", misfire_grace_time=7200)
     sch.start()
