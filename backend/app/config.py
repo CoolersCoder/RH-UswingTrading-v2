@@ -98,6 +98,8 @@ FINNHUB_API_KEY = _str("FINNHUB_API_KEY")
 EARNINGS_BLACKOUT_DAYS = _int("EARNINGS_BLACKOUT_DAYS", 5)  # 财报前 N 天不入场
 OPEN_GAP_VETO_PCT = _num("OPEN_GAP_VETO_PCT", 0.01)  # SPY 低开超此值 → 当日禁入场
 MAX_PAIRWISE_CORR = _num("MAX_PAIRWISE_CORR", 0.70)  # 候选与持仓 63 日相关性上限
+MACRO_EVENT_VETO = _flag("MACRO_EVENT_VETO", True)  # FOMC/CPI 事件日不开新仓
+VIX_STRESS_RATIO = _num("VIX_STRESS_RATIO", 1.0)  # VIX/VIX3M ≥ 此值 = 期限倒挂压力 (0=关)
 
 # ---- 可选 AI / 通知 ----
 OPENROUTER_API_KEY = _str("OPENROUTER_API_KEY")

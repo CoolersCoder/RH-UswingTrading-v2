@@ -41,6 +41,7 @@ class RegimeSnapshot:
     max_positions_allowed: int
     allowed_setups: list[str]
     note: str
+    vix_ratio: float | None = None  # VIX/VIX3M, ≥1 = 期限倒挂 (市场压力)
 
 
 def _distribution_days(df: pd.DataFrame, lookback: int = _LOOKBACK) -> tuple[int, list[str]]:
@@ -69,8 +70,12 @@ def _recent_ftd(df: pd.DataFrame, window: int = 12) -> str | None:
 
 
 def evaluate(spy: pd.DataFrame, max_positions: int | None = None,
-             dist_throttle: int | None = None) -> RegimeSnapshot:
-    """对 SPY 日线求状态。纯函数（回测和实盘共用）。"""
+             dist_throttle: int | None = None,
+             vix_ratio: float | None = None) -> RegimeSnapshot:
+    """对 SPY 日线求状态。纯函数（回测和实盘共用）。
+
+    vix_ratio: VIX/VIX3M。≥ VIX_STRESS_RATIO (期限倒挂) 时价格状态再乐观也
+    至少降到 caution —— 恐慌定价领先于价格破位。"""
     max_positions = max_positions or config.MAX_CONCURRENT_POSITIONS
     dist_throttle = dist_throttle or config.REGIME_DIST_DAY_THROTTLE
     day = pd.Timestamp(spy.index[-1]).date().isoformat() if len(spy) else "?"
@@ -101,17 +106,37 @@ def evaluate(spy: pd.DataFrame, max_positions: int | None = None,
         setups = ["pullback_ma", "breakout_volume", "oversold_snapback"]
         note = f"SPY 站上 50/200 日线, 派发日 {dd} 天: 全额部署。"
 
+    # VIX 期限结构压力计: 近月贵过三月 (倒挂) = 恐慌定价, 价格再好也降档
+    stress = (vix_ratio is not None and config.VIX_STRESS_RATIO > 0
+              and vix_ratio >= config.VIX_STRESS_RATIO)
+    if stress and state == "risk_on":
+        state = "caution"
+        allowed = max(1, max_positions // 2)
+        setups = ["pullback_ma", "oversold_snapback"]
+        note += f" 但 VIX 期限倒挂 ({vix_ratio:.2f}) — 恐慌定价领先价格, 降档谨慎。"
+
     return RegimeSnapshot(
         day=day, state=state, spy_close=round(spy_close, 2), ma50=round(ma50, 2),
         ma200=round(ma200, 2), dist_days_25=dd, ftd_date=ftd,
         max_positions_allowed=allowed, allowed_setups=setups, note=note,
+        vix_ratio=round(vix_ratio, 3) if vix_ratio is not None else None,
     )
+
+
+def vix_term_ratio() -> float | None:
+    """VIX/VIX3M 最新收盘比值 (来自 bars 表, 盘前作业顺带捕获)。数据缺失返回 None。"""
+    vix = bars.read_df("^VIX").tail(1)
+    vix3m = bars.read_df("^VIX3M").tail(1)
+    if len(vix) == 0 or len(vix3m) == 0:
+        return None
+    v, v3 = float(vix["close"].iloc[-1]), float(vix3m["close"].iloc[-1])
+    return v / v3 if v3 > 0 else None
 
 
 def snapshot_today() -> RegimeSnapshot:
     """用库内 SPY 日线算今日状态并落表。"""
     spy = bars.read_df("SPY")
-    snap = evaluate(spy.tail(260))
+    snap = evaluate(spy.tail(260), vix_ratio=vix_term_ratio())
     db.execute(
         "INSERT OR REPLACE INTO regime_snapshots "
         "(day, spy_close, ma50, ma200, dist_days_25, ftd_date, state, max_positions_allowed, detail_json) "

@@ -39,7 +39,8 @@ def job_premarket() -> dict:
     from ..data import earnings
 
     day = bars.today_str()
-    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
+    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
+                               "SPY", "^VIX", "^VIX3M"]))
     cap = bars.capture_batch(syms, lookback_days=14)
     earnings.refresh()  # 财报日历 (fail-open, 旧缓存兜底)
     earnings.alert_if_stale()

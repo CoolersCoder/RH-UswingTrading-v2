@@ -47,6 +47,17 @@ def execute_day(day: str | None = None) -> dict:
     if not broker.is_market_open():
         return {"error": "市场未开盘, 跳过", "executed": 0}
 
+    # 宏观事件闸: FOMC 决议日 / CPI 发布日不开新仓 (全市场的财报日)。
+    from ..data import macro_calendar
+
+    macro_calendar.alert_if_exhausted(day)
+    event = macro_calendar.entry_blocked(day)
+    if event:
+        for plan in store.plans_for_day(day, status="approved"):
+            store.set_plan_status(plan["id"], "skipped", f"宏观事件闸: 今日 {event}")
+        log.warning("macro event veto: %s on %s, all entries skipped", event, day)
+        return {"day": day, "executed": 0, "macro_event_veto": event}
+
     # 开盘环境闸: 大盘状态门用的是昨日收盘, SPY 今晨大幅低开 = 环境已变,
     # 不在下坠的刀口上接飞刀 —— 当日全部入场作废 (存量梯子不受影响)。
     veto = config.OPEN_GAP_VETO_PCT
