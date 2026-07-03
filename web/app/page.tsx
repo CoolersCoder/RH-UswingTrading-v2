@@ -16,10 +16,17 @@ const STATUS: Record<string, { label: string; tone: "neutral" | "up" | "down" | 
   blocked: { label: "被风控拦截", tone: "down" },
 };
 
+interface TodayStatus {
+  narrative: string;
+  needs_action: string[];
+  open_positions: number;
+}
+
 export default function TodayPage() {
   const regime = useApi<Regime>("/api/regime", 60_000);
   const today = useApi<{ day: string; plans: Plan[] }>("/api/plan/today", 30_000);
   const riskInfo = useApi<{ breaker_today: string; config: { trade_mode: string } }>("/api/risk", 60_000);
+  const status = useApi<TodayStatus>("/api/status/today", 30_000);
 
   const plans = today.data?.plans ?? [];
   const proposed = plans.filter((p) => p.status === "proposed");
@@ -48,6 +55,19 @@ export default function TodayPage() {
         }
       />
 
+      {status.data && (
+        <section className="mb-4 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3.5">
+          <p className="text-sm leading-relaxed text-ink">{status.data.narrative}</p>
+          {status.data.needs_action.length > 0 && (
+            <ul className="mt-2 space-y-1">
+              {status.data.needs_action.map((a) => (
+                <li key={a} className="text-sm font-medium text-warn">→ {a}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {breaker && breaker !== "none" && (
         <div role="alert" className="mb-4 rounded-lg border border-down/40 bg-down/10 px-4 py-3 text-sm text-down">
           当日{breaker === "hard" ? "硬" : "软"}熔断已触发 —— 今日禁止新入场，存量止损照常有效。
@@ -64,7 +84,17 @@ export default function TodayPage() {
       <Card title={`今日候选 (${plans.length})`}>
         {today.error && <ErrorNote msg={today.error} />}
         {!today.error && plans.length === 0 && (
-          <Empty>今日暂无候选 —— 大盘门禁或无形态命中。这不是故障：没有信号就不交易。</Empty>
+          regime.data?.state === "risk_off" ? (
+            <div className="rounded-lg border border-line bg-raised/40 px-5 py-8 text-center">
+              <p className="text-base font-semibold text-ink">现在, 空仓就是最优仓位</p>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-dim">
+                SPY 在 200 日均线下方。历史数据里这种环境做多胜率显著变差,
+                系统选择不出手 —— 这是一个主动决策, 不是故障。等待跟随突破日确认后自动恢复。
+              </p>
+            </div>
+          ) : (
+            <Empty>今日无形态命中 —— 不凑单也是纪律。明天盘前 08:30 会再扫一遍。</Empty>
+          )
         )}
         <div className="grid gap-3 lg:grid-cols-2">
           {plans.map((p) => {

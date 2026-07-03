@@ -36,9 +36,13 @@ _scheduler: BackgroundScheduler | None = None
 
 def job_premarket() -> dict:
     """盘前: 增量数据 → regime → 选股 → plans。"""
+    from ..data import earnings
+
     day = bars.today_str()
     syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
     cap = bars.capture_batch(syms, lookback_days=14)
+    earnings.refresh()  # 财报日历 (fail-open, 旧缓存兜底)
+    earnings.alert_if_stale()
     snap = regime.snapshot_today()
 
     held = store.open_positions()
@@ -75,7 +79,9 @@ def job_monitor() -> dict:
 
 
 def job_time_stop() -> dict:
-    return executor_mod.time_stop_sweep()
+    out = executor_mod.time_stop_sweep()
+    out["earnings_exit"] = executor_mod.earnings_exit_sweep()
+    return out
 
 
 def job_expire_stale_plans() -> None:

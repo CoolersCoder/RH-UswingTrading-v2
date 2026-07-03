@@ -6,14 +6,43 @@ import { useApi } from "@/hooks/useApi";
 import { api, EXIT_REASON_NAMES, fmtPct, fmtUsd, Position } from "@/lib/api";
 import { Badge, Button, Card, Empty, ErrorNote, PageHeader } from "@/components/ui";
 import RProgress from "@/components/RProgress";
+import Term from "@/components/Term";
+
+interface BookSummary {
+  positions: number;
+  avg_pairwise_corr?: number | null;
+  max_pairwise_corr?: number | null;
+  portfolio_beta?: number | null;
+}
 
 export default function PositionsPage() {
-  const open = useApi<{ open: Position[] }>("/api/positions", 30_000);
+  const open = useApi<{ open: Position[]; summary?: BookSummary }>("/api/positions", 30_000);
   const closed = useApi<{ closed: Position[] }>("/api/positions/closed?limit=50", 60_000);
 
   return (
     <>
       <PageHeader title="持仓" desc="梯子阶段: 全仓 → T1 半仓落袋+保本 → T2/时停" />
+
+      {open.data?.summary && open.data.summary.positions > 1 && (
+        <div className="num mb-4 flex flex-wrap gap-2 text-xs">
+          <span className="rounded-full border border-line bg-raised px-3 py-1.5 text-dim">
+            <Term k="corr">平均相关性</Term>{" "}
+            <span className={`font-semibold ${(open.data.summary.avg_pairwise_corr ?? 0) > 0.6 ? "text-warn" : "text-ink"}`}>
+              {open.data.summary.avg_pairwise_corr ?? "—"}
+            </span>
+          </span>
+          <span className="rounded-full border border-line bg-raised px-3 py-1.5 text-dim">
+            最高相关对{" "}
+            <span className={`font-semibold ${(open.data.summary.max_pairwise_corr ?? 0) > 0.7 ? "text-warn" : "text-ink"}`}>
+              {open.data.summary.max_pairwise_corr ?? "—"}
+            </span>
+          </span>
+          <span className="rounded-full border border-line bg-raised px-3 py-1.5 text-dim">
+            <Term k="beta">组合 Beta</Term>{" "}
+            <span className="font-semibold text-ink">{open.data.summary.portfolio_beta ?? "—"}</span>
+          </span>
+        </div>
+      )}
 
       <Card title={`当前持仓 (${open.data?.open.length ?? 0})`} className="mb-4">
         {open.error && <ErrorNote msg={open.error} />}
@@ -29,7 +58,7 @@ export default function PositionsPage() {
                   <th className="pb-2 pr-3 text-right font-medium">成本</th>
                   <th className="pb-2 pr-3 text-right font-medium">现价</th>
                   <th className="pb-2 pr-3 text-right font-medium">止损</th>
-                  <th className="pb-2 pr-3 font-medium">R 进度</th>
+                  <th className="pb-2 pr-3 font-medium"><Term k="R">R 进度</Term></th>
                   <th className="pb-2 pr-3 font-medium">时停日</th>
                   <th className="pb-2 font-medium sr-only">操作</th>
                 </tr>

@@ -25,6 +25,19 @@ from .broker import BrokerError, get_broker
 log = logging.getLogger("swing2.executor")
 
 
+def spy_open_gap() -> float | None:
+    """SPY 当前价相对昨收的变动 (开盘环境)。拿不到数据返回 None (放行)。"""
+    broker = get_broker()
+    spy_now = broker.latest_price("SPY")
+    spy_df = bars.read_df("SPY")
+    if not spy_now or spy_df is None or len(spy_df) == 0:
+        return None
+    prev_close = float(spy_df["close"].iloc[-1])
+    if prev_close <= 0:
+        return None
+    return spy_now / prev_close - 1.0
+
+
 def execute_day(day: str | None = None) -> dict:
     """执行当日全部 approved 计划。返回汇总。"""
     day = day or bars.today_str()
@@ -33,6 +46,17 @@ def execute_day(day: str | None = None) -> dict:
         return {"error": "broker 未配置 (APCA_API_KEY/SECRET)", "executed": 0}
     if not broker.is_market_open():
         return {"error": "市场未开盘, 跳过", "executed": 0}
+
+    # 开盘环境闸: 大盘状态门用的是昨日收盘, SPY 今晨大幅低开 = 环境已变,
+    # 不在下坠的刀口上接飞刀 —— 当日全部入场作废 (存量梯子不受影响)。
+    veto = config.OPEN_GAP_VETO_PCT
+    gap = spy_open_gap()
+    if veto > 0 and gap is not None and gap <= -veto:
+        for plan in store.plans_for_day(day, status="approved"):
+            store.set_plan_status(plan["id"], "skipped",
+                                  f"开盘闸: SPY 低开 {gap*100:.1f}%")
+        log.warning("open gap veto: SPY %.2f%%, all entries skipped", gap * 100)
+        return {"day": day, "executed": 0, "open_gap_veto": round(gap, 4)}
 
     results = []
     for plan in store.plans_for_day(day, status="approved"):
@@ -123,11 +147,18 @@ def execute_plan(plan: dict, day: str) -> dict:
 
 
 def manual_close(pos_id: int, reason: str = "manual") -> dict:
-    """手动平仓: 撤掉该仓全部活动卖单 → 市价清仓。平仓永远被允许 (风险递减)。"""
+    """手动平仓: 撤掉该仓全部活动卖单 → 市价清仓。平仓永远被允许 (风险递减)。
+
+    reason='manual' 时记入干预日志 —— 四周后用数据回答「不干预会怎样」。"""
     broker = get_broker()
     pos = store.get_position(pos_id)
     if not pos or pos["status"] != "open":
         raise HTTPException(404, "持仓不存在或已平")
+    if reason == "manual":
+        log_intervention("manual_close", symbol=pos["symbol"], position_id=pos_id,
+                         detail={"qty": pos["qty"], "stop": pos["stop_current"],
+                                 "target2": pos["target2"], "stage": pos["mgmt_stage"],
+                                 "price_at_action": broker.latest_price(pos["symbol"])})
 
     risk.enforce_pre_trade(side="sell", symbol=pos["symbol"], qty=pos["qty"],
                            est_price=broker.latest_price(pos["symbol"]) or pos["avg_entry_price"],
@@ -164,6 +195,44 @@ def time_stop_sweep(day: str | None = None) -> dict:
             except HTTPException as exc:
                 log.error("time stop %s failed: %s", pos["symbol"], exc.detail)
     return {"closed": len(closed), "symbols": closed}
+
+
+def earnings_exit_sweep(day: str | None = None) -> dict:
+    """财报强平: 明天 (含今天盘后) 出财报的持仓, 今天 15:50 市价平掉。
+
+    宁可少赚不赌财报 —— 财报跳空是止损防不住的唯一常见场景。"""
+    from ..data import earnings
+
+    day = day or bars.today_str()
+    broker = get_broker()
+    if not broker.configured or not broker.is_market_open():
+        return {"closed": 0}
+    next_day = trading_days_ahead(day, 2)  # 下一个交易日
+    closed = []
+    for pos in store.open_positions():
+        d = earnings.next_earnings(pos["symbol"])
+        if d and day <= d <= next_day:
+            try:
+                manual_close(pos["id"], reason="earnings_exit")
+                closed.append(pos["symbol"])
+                log.info("earnings exit: %s reports %s", pos["symbol"], d)
+            except HTTPException as exc:
+                log.error("earnings exit %s failed: %s", pos["symbol"], exc.detail)
+    return {"closed": len(closed), "symbols": closed}
+
+
+def log_intervention(action: str, *, symbol: str = "", position_id: int | None = None,
+                     detail: dict | None = None) -> None:
+    """干预日志: 每次人工操作落 journal (kind=intervention), 供复盘对照。"""
+    import time as _time
+
+    db.execute(
+        "INSERT INTO journal_entries (day, symbol, position_id, kind, text, meta, created_at) "
+        "VALUES (?, ?, ?, 'intervention', ?, ?, ?)",
+        (bars.today_str(), symbol.upper() or None, position_id,
+         f"人工干预: {action}" + (f" {symbol}" if symbol else ""),
+         json.dumps(detail or {}, ensure_ascii=False, default=str), _time.time()),
+    )
 
 
 def trading_days_ahead(start_day: str, n: int) -> str:

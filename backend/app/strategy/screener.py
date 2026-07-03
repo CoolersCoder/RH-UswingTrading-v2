@@ -78,11 +78,17 @@ def scan(
     sector_counts: dict[str, int] = dict(held_sectors or {})
     bench_close = spy["close"]
 
+    from ..data import earnings
+
+    today = bars.today_str()
     raw: list[Candidate] = []
     for sym, df in all_bars.items():
         if sym in held_symbols or sym == "SPY":
             continue
         if len(df) < 210 or not liquidity_ok(df):
+            continue
+        # 财报黑名单: 财报前 N 天不入场 (跳空缺口是止损防不住的)
+        if earnings.in_blackout(sym, today):
             continue
         ctx = build_context(sym, df, bench_close)
         if ctx is None or ctx.atr14 is None or ctx.atr14 <= 0:
@@ -125,18 +131,54 @@ def scan(
         if c.symbol not in best or c.score > best[c.symbol].score:
             best[c.symbol] = c
 
-    # 按分数排序 + 行业上限（存量持仓也计入）
+    # 按分数排序 + 行业上限（存量持仓也计入）+ 相关性去聚集
+    # GICS 行业防不住「同一个故事」(芯片=IT, 电力=公用, 机柜=工业, 实际全是 AI 交易),
+    # 加一层 63 日收益相关性: 与任何持仓/已选候选相关系数 > 上限的直接跳过。
     ranked = sorted(best.values(), key=lambda c: c.score, reverse=True)
     top_k = top_k if top_k is not None else config.MAX_NEW_ENTRIES_PER_DAY
+    accepted_syms: list[str] = list(held_symbols)
     out: list[Candidate] = []
     for c in ranked:
         if len(out) >= top_k:
             break
         if sector_counts.get(c.sector, 0) >= config.MAX_SECTOR_POSITIONS:
             continue
+        mc = max_corr_against(c.symbol, accepted_syms, all_bars)
+        if mc is not None and mc > config.MAX_PAIRWISE_CORR:
+            continue
         sector_counts[c.sector] = sector_counts.get(c.sector, 0) + 1
+        accepted_syms.append(c.symbol)
+        c.features["max_corr_with_book"] = round(mc, 2) if mc is not None else None
         out.append(c)
     return out
+
+
+def corr63(a: pd.DataFrame, b: pd.DataFrame) -> float | None:
+    """两标的近 63 日日收益的相关系数。数据不足返回 None。"""
+    ra = a["close"].pct_change().tail(63)
+    rb = b["close"].pct_change().tail(63)
+    ra, rb = ra.align(rb, join="inner")
+    if len(ra) < 40:
+        return None
+    v = ra.corr(rb)
+    return None if pd.isna(v) else float(v)
+
+
+def max_corr_against(symbol: str, others: list[str],
+                     all_bars: dict[str, pd.DataFrame]) -> float | None:
+    """symbol 与 others 中各标的的最大 63 日相关系数。无可比对象返回 None。"""
+    df = all_bars.get(symbol)
+    if df is None:
+        return None
+    worst: float | None = None
+    for o in others:
+        odf = all_bars.get(o)
+        if odf is None:
+            continue
+        v = corr63(df, odf)
+        if v is not None and (worst is None or v > worst):
+            worst = v
+    return worst
 
 
 def write_plans(cands: list[Candidate], trade_date: str, auto_approve: bool) -> list[int]:

@@ -93,6 +93,12 @@ DAILY_BARS_PROVIDERS = [s.strip() for s in
 DATABENTO_API_KEY = _str("DATABENTO_API_KEY")
 DATABENTO_DATASET = _str("DATABENTO_DATASET", "EQUS.SUMMARY")
 
+# ---- 财报/开盘闸/相关性 (赢面加固) ----
+FINNHUB_API_KEY = _str("FINNHUB_API_KEY")
+EARNINGS_BLACKOUT_DAYS = _int("EARNINGS_BLACKOUT_DAYS", 5)  # 财报前 N 天不入场
+OPEN_GAP_VETO_PCT = _num("OPEN_GAP_VETO_PCT", 0.01)  # SPY 低开超此值 → 当日禁入场
+MAX_PAIRWISE_CORR = _num("MAX_PAIRWISE_CORR", 0.70)  # 候选与持仓 63 日相关性上限
+
 # ---- 可选 AI / 通知 ----
 OPENROUTER_API_KEY = _str("OPENROUTER_API_KEY")
 OPENROUTER_MODEL = _str("OPENROUTER_MODEL", "deepseek/deepseek-chat")

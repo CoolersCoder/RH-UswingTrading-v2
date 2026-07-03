@@ -15,10 +15,11 @@ interface Entry {
   text: string | null;
 }
 
-const KIND: Record<string, { label: string; tone: "primary" | "up" | "neutral" }> = {
+const KIND: Record<string, { label: string; tone: "primary" | "up" | "neutral" | "warn" }> = {
   ai_brief: { label: "AI 盘前简报", tone: "primary" },
   ai_postmortem: { label: "AI 复盘", tone: "up" },
   human: { label: "笔记", tone: "neutral" },
+  intervention: { label: "人工干预", tone: "warn" },
 };
 
 export default function JournalPage() {

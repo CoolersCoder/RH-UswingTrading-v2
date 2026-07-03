@@ -57,10 +57,13 @@ def approve_all() -> dict:
 
 @router.post("/plan/{plan_id}/skip")
 def skip(plan_id: int) -> dict:
+    from ..trading.executor import log_intervention
+
     plan = store.get_plan(plan_id)
     if not plan:
         raise HTTPException(404, "计划不存在")
     store.set_plan_status(plan_id, "skipped", "人工跳过")
+    log_intervention("skip_plan", symbol=plan["symbol"], detail={"plan_id": plan_id})
     return {"id": plan_id, "status": "skipped"}
 
 

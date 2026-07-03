@@ -22,3 +22,8 @@ def pnl_equity() -> dict:
 @router.get("/pnl/scorecard")
 def pnl_scorecard() -> dict:
     return reports_mod.scorecard()
+
+
+@router.get("/status/today")
+def status_today() -> dict:
+    return reports_mod.today_status()

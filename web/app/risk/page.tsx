@@ -7,9 +7,17 @@ import { useApi } from "@/hooks/useApi";
 import { api, fmtUsd } from "@/lib/api";
 import { Badge, Button, Card, ErrorNote, PageHeader, StatTile } from "@/components/ui";
 
+interface WorstCase {
+  positions: number;
+  total_stop_loss: number;
+  pct_of_equity: number | null;
+  detail: { symbol: string; loss: number }[];
+}
+
 interface RiskInfo {
   config: Record<string, number | boolean | string>;
   breaker_today: string;
+  worst_case?: WorstCase;
   account: {
     account_number?: string; equity?: string; last_equity?: string;
     buying_power?: string; paper?: boolean; error?: string;
@@ -47,6 +55,33 @@ export default function RiskPage() {
         <StatTile label="当日熔断" value={data?.breaker_today === "none" ? "未触发" : data?.breaker_today ?? "—"}
           tone={data?.breaker_today === "none" ? "up" : "down"} />
       </div>
+
+      <Card title="最坏情况 (每晚看一眼, 睡得着的那种数字)" className="mb-4">
+        {data?.worst_case && data.worst_case.positions > 0 ? (
+          <>
+            <p className="text-sm leading-relaxed text-dim">
+              当前 {data.worst_case.positions} 笔持仓, 若明天<span className="text-ink font-medium">全部打止损</span>,
+              你总共亏
+              <span className="num mx-1 text-lg font-semibold text-down">
+                ${fmtUsd(data.worst_case.total_stop_loss, 0)}
+              </span>
+              {data.worst_case.pct_of_equity != null && (
+                <>（账户的 <span className="num font-semibold text-down">{data.worst_case.pct_of_equity}%</span>）</>
+              )}
+              。这已是结构上的下限 —— 除非跳空穿透止损 (财报强平规则就是防这个的)。
+            </p>
+            <div className="num mt-3 flex flex-wrap gap-2 text-xs">
+              {data.worst_case.detail.map((d) => (
+                <span key={d.symbol} className="rounded-md border border-line bg-raised px-2 py-1 text-dim">
+                  {d.symbol} −${fmtUsd(d.loss, 0)}
+                </span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-dim">当前空仓 —— 最坏情况是 $0。资金完好等机会。</p>
+        )}
+      </Card>
 
       <Card title="全局开关" className="mb-4"
         action={<Badge tone={halted ? "down" : "up"}>{halted ? "已停机" : "运行中"}</Badge>}>

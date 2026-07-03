@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity, CalendarDays, FlaskConical, LayoutDashboard,
+  Activity, BookOpen, CalendarDays, FlaskConical, LayoutDashboard,
   LineChart, NotebookPen, ShieldAlert,
 } from "lucide-react";
 
@@ -15,6 +15,7 @@ const items = [
   { href: "/journal", label: "日志", icon: NotebookPen },
   { href: "/risk", label: "风控", icon: ShieldAlert },
   { href: "/backtest", label: "回测", icon: FlaskConical },
+  { href: "/guide", label: "读懂系统", icon: BookOpen },
 ];
 
 export default function Nav() {

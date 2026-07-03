@@ -13,7 +13,7 @@ router = APIRouter(tags=["positions"])
 
 @router.get("/positions")
 def positions() -> dict:
-    return {"open": reports.positions_view()}
+    return {"open": reports.positions_view(), "summary": reports.book_summary()}
 
 
 @router.get("/positions/closed")

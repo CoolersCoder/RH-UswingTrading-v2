@@ -103,6 +103,7 @@ export const EXIT_REASON_NAMES: Record<string, string> = {
   time_stop: "时间止损",
   t1_then_time: "T1后时停",
   manual: "手动平仓",
+  earnings_exit: "财报前强平",
   closed: "已平仓",
   unknown: "异常",
 };

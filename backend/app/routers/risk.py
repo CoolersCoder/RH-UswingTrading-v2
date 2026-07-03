@@ -28,20 +28,29 @@ def get_risk() -> dict:
             }
         except BrokerError as exc:
             account = {"error": str(exc)}
+    from ..services import reports as reports_mod
+
     return {
         "config": risk_mod.risk_config(),
         "breaker_today": risk_mod.breaker_state(day) or "none",
         "account": account,
+        "worst_case": reports_mod.worst_case(),
     }
 
 
 @router.post("/risk/halt")
 def halt() -> dict:
+    from ..trading.executor import log_intervention
+
     risk_mod.set_halted(True)
+    log_intervention("halt")
     return {"halted": True}
 
 
 @router.post("/risk/resume")
 def resume() -> dict:
+    from ..trading.executor import log_intervention
+
     risk_mod.set_halted(False)
+    log_intervention("resume")
     return {"halted": False}

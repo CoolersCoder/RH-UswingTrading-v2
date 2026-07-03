@@ -126,3 +126,132 @@ def positions_view() -> list[dict]:
                     "risk_per_share": round(risk_ps, 4) if risk_ps else None,
                     "stop_init": stop0})
     return out
+
+
+# ---------------------------------------------------------------- 新手友好层
+
+def worst_case() -> dict:
+    """最坏情况卡片: 当前全部持仓明天集体打止损, 亏多少钱/占账户几成。
+
+    把「单笔风险 0.6%」翻译成一个具体的数字 —— 既是教育也是定心丸。"""
+    broker = get_broker()
+    positions = store.open_positions()
+    total_loss = 0.0
+    detail = []
+    for pos in positions:
+        px = (broker.latest_price(pos["symbol"]) if broker.configured else None)             or pos["avg_entry_price"] or 0
+        stop = pos["stop_current"] or 0
+        qty = pos["qty"] or 0
+        loss = max(0.0, (px - stop) * qty)
+        total_loss += loss
+        detail.append({"symbol": pos["symbol"], "loss": round(loss, 2)})
+    equity = None
+    if broker.configured:
+        try:
+            equity = float(broker.account().get("equity") or 0)
+        except BrokerError:
+            equity = None
+    return {
+        "positions": len(positions),
+        "total_stop_loss": round(total_loss, 2),
+        "pct_of_equity": round(total_loss / equity * 100, 2) if equity else None,
+        "detail": detail,
+    }
+
+
+def book_summary() -> dict:
+    """持仓组合体检: 平均两两相关性 + 对 SPY 的组合 beta。
+
+    行业分散 ≠ 真分散 —— 这两个数告诉你实际押了几注。"""
+    from ..data import bars
+    from ..strategy.screener import corr63
+
+    syms = [p["symbol"] for p in store.open_positions()]
+    if len(syms) == 0:
+        return {"positions": 0}
+    dfs = {s: bars.read_df(s).tail(80) for s in syms}
+    spy = bars.read_df("SPY").tail(80)
+
+    corrs = []
+    for i in range(len(syms)):
+        for j in range(i + 1, len(syms)):
+            v = corr63(dfs[syms[i]], dfs[syms[j]])
+            if v is not None:
+                corrs.append(v)
+
+    betas = []
+    spy_ret = spy["close"].pct_change().tail(63)
+    var = float(spy_ret.var()) if len(spy_ret) else 0.0
+    for s in syms:
+        r = dfs[s]["close"].pct_change().tail(63)
+        ra, rb = r.align(spy_ret, join="inner")
+        if len(ra) >= 40 and var > 0:
+            betas.append(float(ra.cov(rb)) / var)
+
+    return {
+        "positions": len(syms),
+        "avg_pairwise_corr": round(sum(corrs) / len(corrs), 2) if corrs else None,
+        "max_pairwise_corr": round(max(corrs), 2) if corrs else None,
+        "portfolio_beta": round(sum(betas) / len(betas), 2) if betas else None,
+    }
+
+
+def today_status() -> dict:
+    """首页一句话状态叙事: 今天发生了什么 / 系统正常吗 / 我需要做什么。"""
+    from ..data import bars as bars_mod
+
+    day = bars_mod.today_str()
+    plans = store.plans_for_day(day)
+    by_status: dict = {}
+    for p in plans:
+        by_status[p["status"]] = by_status.get(p["status"], 0) + 1
+    trades = store.trades_for_day(day)
+    entries = sum(1 for t in trades if t["side"] == "buy" and t["role"] == "entry")
+    realized = 0.0
+    for t in trades:
+        if t["side"] == "sell" and t["position_id"]:
+            pos = store.get_position(t["position_id"])
+            entry = (pos or {}).get("avg_entry_price") or 0
+            realized += (t["price"] - entry) * t["qty"]
+    open_pos = store.open_positions()
+    protected = sum(1 for p in open_pos if p.get("stop_current"))
+
+    needs_action: list[str] = []
+    halted = risk.is_halted()
+    breaker = risk.breaker_state(day)
+    proposed = by_status.get("proposed", 0)
+    if halted:
+        needs_action.append("交易已停机 (HALT), 想清楚后到风控页恢复")
+    if proposed:
+        needs_action.append(f"{proposed} 个候选等待你批准 (10:30 ET 过期)")
+
+    parts: list[str] = []
+    if halted:
+        parts.append("系统停机中")
+    elif breaker:
+        parts.append(f"当日{'硬' if breaker == 'hard' else '软'}熔断已触发, 今日不再入场")
+    if entries:
+        parts.append(f"今日入场 {entries} 笔")
+    if abs(realized) > 0.005:
+        parts.append(f"落袋 {'+' if realized >= 0 else ''}{realized:,.0f} 美元")
+    if open_pos:
+        parts.append(f"持仓 {len(open_pos)} 笔" +
+                     ("全部有止损保护" if protected == len(open_pos)
+                      else f"⚠️ {len(open_pos)-protected} 笔缺止损"))
+    else:
+        parts.append("当前空仓")
+    if not entries and not plans:
+        parts.append("今日无信号 — 不交易也是纪律")
+    narrative = "，".join(parts) + "。" + ("" if needs_action else "今晚无需任何操作。")
+
+    return {
+        "day": day,
+        "narrative": narrative,
+        "needs_action": needs_action,
+        "entries_today": entries,
+        "realized_today": round(realized, 2),
+        "open_positions": len(open_pos),
+        "halted": halted,
+        "breaker": breaker or None,
+        "plans_by_status": by_status,
+    }
