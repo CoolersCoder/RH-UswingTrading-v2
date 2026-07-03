@@ -9,6 +9,8 @@
   周日 18:00   weekly           全量数据维护 + DB 备份
 
 TRADE_MODE=confirm 时 premarket 只写 proposed 计划 (等网页批准), 10:30 过期。
+交易类作业先过 _is_trading_day (Alpaca 日历): 节假日/补休日 (cron 的 mon-fri
+拦不住) 整体跳过。作业异常经 EVENT_JOB_ERROR 监听器发邮件告警。
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -26,7 +29,7 @@ from ..data import bars, universe
 from ..strategy import regime, screener
 from ..trading import monitor
 from ..trading import executor as executor_mod
-from . import ai
+from . import ai, notify
 
 log = logging.getLogger("swing2.scheduler")
 
@@ -34,10 +37,36 @@ _TZ = "America/New_York"
 _scheduler: BackgroundScheduler | None = None
 
 
+def _is_trading_day() -> bool:
+    """今天是否交易日 (Alpaca 官方日历, 按日缓存到 kv)。
+
+    cron 的 mon-fri 拦不住节假日 (如 7/4 落在周六 → 周五补休市)。没有这层,
+    盘前会用陈旧数据生成废计划 + 烧 AI 调用, EOD 会给休市日写假绿日污染记分卡。
+    日历拿不到时按交易日放行 (fail-open): 宁可空跑一天作业, 不能漏跑真交易日;
+    订单安全由 is_market_open (fail-closed) 单独兜底, 两层方向相反, 各管各的。
+    """
+    day = bars.today_str()
+    cache = db.get_kv("trading_day_cache") or {}
+    if cache.get("day") == day:
+        return bool(cache.get("is_trading_day"))
+    from ..trading.broker import get_broker
+
+    broker = get_broker()
+    verdict = broker.is_trading_day(day) if broker.configured else None
+    if verdict is None:
+        return True
+    db.set_kv("trading_day_cache", {"day": day, "is_trading_day": verdict})
+    if not verdict:
+        log.info("今日 %s 非交易日 (Alpaca 日历), 交易类作业整体跳过", day)
+    return verdict
+
+
 def job_premarket() -> dict:
     """盘前: 增量数据 → regime → 选股 → plans。"""
     from ..data import earnings
 
+    if not _is_trading_day():
+        return {"skipped": "非交易日"}
     day = bars.today_str()
     syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
                                "SPY", "^VIX", "^VIX3M"]))
@@ -76,27 +105,41 @@ def job_premarket() -> dict:
 
 
 def job_execute() -> dict:
+    if not _is_trading_day():
+        return {"skipped": "非交易日"}
     return executor_mod.execute_day()
 
 
 def job_monitor() -> dict:
+    if not _is_trading_day():
+        return {"skipped": "非交易日"}
     return monitor.tick()
 
 
 def job_time_stop() -> dict:
+    if not _is_trading_day():
+        return {"skipped": "非交易日"}
     out = executor_mod.time_stop_sweep()
     out["earnings_exit"] = executor_mod.earnings_exit_sweep()
     return out
 
 
 def job_expire_stale_plans() -> None:
-    """confirm 模式: 10:30 还没批准的计划过期。"""
+    """confirm 模式: 10:30 还没批准的计划过期; 顺带清理过去日期遗留的未执行计划
+    (休市日/执行故障留下的 approved 计划不该永远挂着)。"""
+    if not _is_trading_day():
+        return
     day = bars.today_str()
     for p in store.plans_for_day(day, status="proposed"):
         store.set_plan_status(p["id"], "expired", "10:30 前未获批准")
+    db.execute(
+        "UPDATE plans SET status = 'expired', block_reason = '交易日已过, 未执行' "
+        "WHERE trade_date < ? AND status IN ('proposed', 'approved')", (day,))
 
 
 def job_eod() -> dict:
+    if not _is_trading_day():
+        return {"skipped": "非交易日"}
     out = monitor.eod_reconcile()
     day = bars.today_str()
     closed_today = [dict(r) for r in db.query(
@@ -170,11 +213,25 @@ def _rotate_logs(max_mb: int = 50, keep: int = 4) -> list[str]:
     return rotated
 
 
+def _on_job_error(event) -> None:
+    """作业崩溃告警: APScheduler 默认只写日志, 没人看日志 = 静默停摆。
+    错过盘前 = 当天不交易 (fail-safe), 但必须让人知道。"""
+    log.error("job %s crashed: %s", event.job_id, event.exception)
+    try:
+        notify.alert(
+            f"调度作业 {event.job_id} 异常: {event.exception}\n\n"
+            "作业将按日程自动重试; 详见 logs/backend.log。存量持仓由 GTC 止损保护。",
+            subject=f"swing2 告警: 作业 {event.job_id} 失败")
+    except Exception:
+        log.exception("job error alert failed")
+
+
 def start() -> None:
     global _scheduler
     if _scheduler is not None:
         return
     sch = BackgroundScheduler(timezone=_TZ)
+    sch.add_listener(_on_job_error, EVENT_JOB_ERROR)
     wd = "mon-fri"
     sch.add_job(job_premarket, CronTrigger(day_of_week=wd, hour=8, minute=30, timezone=_TZ),
                 id="premarket", misfire_grace_time=1800)

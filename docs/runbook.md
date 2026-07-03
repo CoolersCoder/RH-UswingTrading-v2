@@ -85,6 +85,8 @@ Mac 休眠时作业不跑, 唤醒后 5 分钟宽限内的 monitor tick 会补 (�
 | 裸仓告警邮件 | monitor 已自愈; 去 Alpaca 后台核对该标的挂单, 查 orders 表 role=heal* |
 | yfinance 拉数失败/被限流 | 自动降级: yfinance(重试+熔断) → databento(全市场量) → alpaca(只存价格)。看 backend.log 里 "provider X 供给 N" |
 | 时钟不对/作业没跑 | 调度用 America/New_York; `curl :8500/api/admin/jobs` 看 next_run |
+| 节假日作业显示 skipped | 正常! `_is_trading_day` 按 Alpaca 日历跳过休市日 (kv 键 trading_day_cache 可查当日判定); 手动 `/api/admin/tick`、`/api/plan/generate` 不受此守卫限制 |
+| 作业崩溃 | 会收到邮件告警 (EVENT_JOB_ERROR 监听器); 错过盘前=当天不交易 (fail-safe), 存量持仓由 GTC 止损保护 |
 | DB 锁 | WAL 模式 + busy_timeout 30s; 若长锁, 找到并杀掉重复后端进程 (只允许一个!) |
 
 ## 备份

@@ -119,6 +119,17 @@ class Broker:
         except BrokerError:
             return False  # fail-closed: 不确定时视为闭市, 不下单
 
+    def calendar(self, start: str, end: str) -> List[Dict[str, Any]]:
+        """交易日历 (含节假日/补休/早收盘)。非交易日不出现在返回列表里。"""
+        return self._req_idem("GET", "/v2/calendar", params={"start": start, "end": end})
+
+    def is_trading_day(self, day: str) -> Optional[bool]:
+        """day 是否为交易日。查不到日历时返回 None, 由调用方决定兜底方向。"""
+        try:
+            return any(c.get("date") == day for c in self.calendar(day, day))
+        except BrokerError:
+            return None
+
     # ---------------------------------------------------------------- orders
     def orders(self, status: str = "open", limit: int = 500) -> List[Dict[str, Any]]:
         return self._req_idem("GET", "/v2/orders", params={"status": status, "limit": limit,
