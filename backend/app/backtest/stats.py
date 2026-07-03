@@ -54,6 +54,11 @@ def compute_stats(closed: list, days: List[dict], p) -> dict:
     for t in trades:
         exit_reasons[t.exit_reason] = exit_reasons.get(t.exit_reason, 0) + 1
 
+    # Lou-Polk 诊断: 已实现利润里隔夜部分占几成 (指导入场/出场时点研究)
+    tot_realized = float(sum(t.realized for t in trades))
+    tot_overnight = float(sum(getattr(t, "overnight_pnl", 0.0) for t in trades))
+    overnight_share = round(tot_overnight / tot_realized * 100, 1) if abs(tot_realized) > 1 else None
+
     return {
         "params": p.to_dict(),
         "trades": len(trades),
@@ -68,6 +73,7 @@ def compute_stats(closed: list, days: List[dict], p) -> dict:
         "mar": round(cagr / max_dd, 2) if max_dd > 0 else None,
         "avg_hold_days": round(float(np.mean([t.exit_i - t.entry_i + 1 for t in trades])), 1) if trades else None,
         "exit_reasons": exit_reasons,
+        "overnight_pnl_share_pct": overnight_share,
         **green,
         "monte_carlo": monte_carlo(rs),
         "days": len(days),

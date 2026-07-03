@@ -32,6 +32,7 @@ class Position:
     entry_i: int
     stage: int = 0
     realized: float = 0.0
+    overnight_pnl: float = 0.0  # 隔夜部分 (Lou-Polk 诊断: 利润在隔夜还是日内)
     exit_reason: str = ""
     exit_i: int = -1
 
@@ -46,11 +47,11 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
 
     stop_mults = {"pullback_ma": p.stop_mult_pullback, "breakout_volume": p.stop_mult_breakout,
                   "oversold_snapback": p.stop_mult_snapback}
-    # caution 状态: 去掉追高型突破, 保留回踩/超跌; risk_off: 全部禁止
+    # caution 状态: 只留低吸型 (回踩/超跌), 追高型/事件型全部停; risk_off: 全部禁止
     allowed_all = tuple(p.allowed_setups)
     setups_by_state = {
         0: allowed_all,
-        1: tuple(s for s in allowed_all if s != "breakout_volume"),
+        1: tuple(s for s in allowed_all if s in ("pullback_ma", "oversold_snapback")),
         2: (), 3: (),
     }
 
@@ -76,7 +77,7 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                 continue
             if abs(o / cand["signal_close"] - 1) > p.gap_skip_pct:
                 continue
-            risk_ps = stop_mults[cand["setup"]] * cand["atr"]
+            risk_ps = stop_mults.get(cand["setup"], p.stop_mult_breakout) * cand["atr"]
             if risk_ps <= 0:
                 continue
             shares = int((equity * p.risk_pct) // risk_ps)
@@ -102,6 +103,12 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
         # ---- 2) 盘中: 梯子（止损优先, 每日至多一次状态迁移）----
         still_open: List[Position] = []
         for pos in open_pos:
+            # 隔夜/日内归因 (Lou-Polk 诊断): 持仓过夜部分 = 昨收 → 今开
+            if i > pos.entry_i:
+                o_i = pre.open[pos.symbol][i]
+                c_prev = pre.close[pos.symbol][i - 1]
+                if not (np.isnan(o_i) or np.isnan(c_prev)):
+                    pos.overnight_pnl += pos.qty_left * (o_i - c_prev)
             lo, hi, cl = pre.low[pos.symbol][i], pre.high[pos.symbol][i], pre.close[pos.symbol][i]
             if np.isnan(lo) or np.isnan(hi):
                 still_open.append(pos)  # 停牌日: 持仓不动
@@ -173,6 +180,10 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
 
         # ---- 5) 收盘: 选明日候选（regime 门控 + 容量 + 行业上限）----
         state = int(pre.regime_state[i])
+        # ④ 市场宽度地板: SPY 可能被巨头撑着, 全场宽度塌了照样降档
+        if (p.breadth_floor and state == 0 and hasattr(pre, "breadth")
+                and not np.isnan(pre.breadth[i]) and pre.breadth[i] < p.breadth_floor):
+            state = 1
         allowed = setups_by_state.get(state, ())
         max_pos_now = p.max_positions if state == 0 else (max(1, p.max_positions // 2) if state == 1 else 0)
         capacity = min(p.max_new_per_day, max_pos_now - len(open_pos))

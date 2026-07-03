@@ -65,6 +65,42 @@ def main() -> None:
         print(json.dumps(wf, indent=2, ensure_ascii=False))
         db.set_kv("walk_forward_default", wf)
 
+    elif mode == "theories":
+        # 五大学术理论并行检验 (2026-07-03)。纪律: 基线=实盘现行配置,
+        # 每实验只改一个变量, 各带剂量档位, 单次检验不迭代挖参。
+        p0 = BtParams()
+        pre = _pre(p0)
+        ALL3 = ("oversold_snapback", "pullback_ma", "breakout_volume")
+        BASE = dict(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0,
+                    allowed_setups=ALL3, sector_top_k=3)
+        experiments = [
+            ("E0 基线(实盘现行)", {}),
+            ("E1a 高量溢价+2x (Gervais01)", {"allowed_setups": ALL3 + ("volume_shock2x",)}),
+            ("E1b 高量溢价+3x", {"allowed_setups": ALL3 + ("volume_shock3x",)}),
+            ("E2a 52周高5% (GeorgeHwang04)", {"allowed_setups": ALL3 + ("near_52w_high5",)}),
+            ("E2b 52周高10%", {"allowed_setups": ALL3 + ("near_52w_high10",)}),
+            ("E3 隔夜动量排序 (LouPolk19)", {"rank_by": "onm"}),
+            ("E4a 宽度地板40%", {"breadth_floor": 0.40}),
+            ("E4b 宽度地板45%", {"breadth_floor": 0.45}),
+            ("E4c 宽度地板50%", {"breadth_floor": 0.50}),
+            ("E5a PEAD跳空5% (BernardThomas89)", {"allowed_setups": ALL3 + ("gap_drift5",)}),
+            ("E5b PEAD跳空7%", {"allowed_setups": ALL3 + ("gap_drift7",)}),
+        ]
+        rows = []
+        for name, over in experiments:
+            p = BtParams(**{**BASE, **over})
+            wf = walk_forward(pre, p, WINDOWS)
+            agg = {"exp": name}
+            ws = wf["windows"]
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct", "cash_in_day_pct", "overnight_pnl_share_pct",
+                        "trades"):
+                vals = [w.get(key) for w in ws if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_theories", rows)
+
     elif mode == "sector":
         # 用户假设检验: 「热点/行业趋势缩小选股范围」的可回测版本 = 行业动量 top-K 过滤
         # 基线 = 现行配置 (all3/T1=0.75/T2=2/ts=5), 成本 3bps (现实口径)

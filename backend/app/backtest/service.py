@@ -64,6 +64,7 @@ def walk_forward(pre: Precomputed, p: BtParams, windows: List[tuple]) -> dict:
             "green_day_pct_realized_strict": r.get("green_day_pct_realized_strict"),
             "green_day_pct_equity": r.get("green_day_pct_equity"),
             "pct_days_with_exit": r.get("pct_days_with_exit"),
+            "overnight_pnl_share_pct": r.get("overnight_pnl_share_pct"),
             "risk_of_ruin_pct": (r.get("monte_carlo") or {}).get("risk_of_ruin_pct"),
         })
     ok_windows = [

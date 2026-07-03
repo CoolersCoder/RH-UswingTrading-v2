@@ -45,9 +45,16 @@ class Precomputed:
         self.close: Dict[str, np.ndarray] = {}
         self.atr14: Dict[str, np.ndarray] = {}
         self.rs63: Dict[str, np.ndarray] = {}  # 63 日相对 SPY 超额收益
+        self.onm21: Dict[str, np.ndarray] = {}  # 隔夜收益 21 日累计 (Lou-Polk 散户情绪代理)
+        self._breadth_num = np.zeros(n)
+        self._breadth_den = np.zeros(n)
         # 信号: {setup_key: {symbol: (matched_mask, score_array)}}
         self.signals: Dict[str, Dict[str, tuple]] = {
             "pullback_ma": {}, "breakout_volume": {}, "oversold_snapback": {},
+            # 理论实验形态 (2026-07 学术假设批量检验, 见 docs/strategy.md)
+            "volume_shock2x": {}, "volume_shock3x": {},     # Gervais 2001 高量溢价
+            "near_52w_high5": {}, "near_52w_high10": {},    # George-Hwang 2004 锚定
+            "gap_drift5": {}, "gap_drift7": {},             # PEAD 代理 (Bernard-Thomas)
         }
 
         for sym, df in all_bars.items():
@@ -87,6 +94,27 @@ class Precomputed:
             os_mask = long_trend & (rsi14 <= 32)
             os_score = ((32 - rsi14) / 32 * 100).clip(0, 100)
 
+            # ---- 理论实验信号 ----
+            atr_ok = atr14.notna() & (atr14 > 0)
+            high_52w = close_s.rolling(252, min_periods=60).max()
+            pct_from_high = 1 - close_s / high_52w
+            prev_close_s = close_s.shift(1)
+            gap_open = df["open"] / prev_close_s - 1
+            onm = gap_open.rolling(21).sum()  # 21 日隔夜收益累计
+
+            # ① 高量溢价: 异常放量 (不要求新高) + 长期趋势健康
+            vs2 = long_trend & (vol_ratio >= 2.0)
+            vs3 = long_trend & (vol_ratio >= 3.0)
+            vs_score = (vol_ratio * 10).clip(0, 100)
+            # ② 52周新高锚定: 距高点越近越好 + 上升趋势
+            n52_5 = valid & (pct_from_high <= 0.05)
+            n52_10 = valid & (pct_from_high <= 0.10)
+            n52_score = ((0.10 - pct_from_high) / 0.10 * 100).clip(0, 100)
+            # ⑤ PEAD 代理: 大跳空高开 + 巨量 (≈财报/重大公告), 吃 3-5 日漂移
+            gd5 = liquid & atr_ok & (gap_open >= 0.05) & (vol_ratio >= 3.0)
+            gd7 = liquid & atr_ok & (gap_open >= 0.07) & (vol_ratio >= 3.0)
+            gd_score = (gap_open * 1000).clip(0, 100)
+
             def _re(s: pd.Series) -> np.ndarray:
                 return s.reindex(self.calendar).to_numpy(dtype=float)
 
@@ -103,6 +131,17 @@ class Precomputed:
             self.signals["pullback_ma"][sym] = (_re(pb.astype(float)), _re(pb_score))
             self.signals["breakout_volume"][sym] = (_re(bo.astype(float)), _re(bo_score))
             self.signals["oversold_snapback"][sym] = (_re(os_mask.astype(float)), _re(os_score))
+            self.signals["volume_shock2x"][sym] = (_re(vs2.astype(float)), _re(vs_score))
+            self.signals["volume_shock3x"][sym] = (_re(vs3.astype(float)), _re(vs_score))
+            self.signals["near_52w_high5"][sym] = (_re(n52_5.astype(float)), _re(n52_score))
+            self.signals["near_52w_high10"][sym] = (_re(n52_10.astype(float)), _re(n52_score))
+            self.signals["gap_drift5"][sym] = (_re(gd5.astype(float)), _re(gd_score))
+            self.signals["gap_drift7"][sym] = (_re(gd7.astype(float)), _re(gd_score))
+            self.onm21[sym] = _re(onm)
+            # ④ 市场宽度: 站上 200 日线的标的占比
+            above = _re((close_s > ma200).astype(float))
+            self._breadth_num += np.nan_to_num(above, nan=0.0)
+            self._breadth_den += (~np.isnan(above)).astype(float)
 
         # ---- 行业动量: 每日每行业成员 rs63 中位数 → 当日行业排名 (1=最强) ----
         # 「新闻热点」的可回测孪生: 资金涌向哪个主题, 行业 RS 会先于头条显形。
@@ -126,6 +165,10 @@ class Precomputed:
             order = (-np.nan_to_num(scores, nan=-9e9)).argsort(axis=0).argsort(axis=0) + 1
             for si, sec in enumerate(sec_names):
                 self.sector_rank[sec] = order[si]
+
+        with np.errstate(invalid="ignore", divide="ignore"):
+            self.breadth = np.where(self._breadth_den > 0,
+                                    self._breadth_num / self._breadth_den, np.nan)
 
         # regime 状态码: 0 risk_on / 1 caution / 2 risk_off / 3 unknown
         self.regime_state = np.full(n, 3, dtype=int)
@@ -162,11 +205,18 @@ class Precomputed:
                         continue
                 prev = best.get(sym)
                 if prev is None or score[i] > prev["score"]:
+                    onm_arr = self.onm21.get(sym)
+                    onm_v = None if onm_arr is None or np.isnan(onm_arr[i]) else float(onm_arr[i])
                     best[sym] = {"symbol": sym, "setup": key, "score": float(score[i]),
                                  "rs63": None if np.isnan(rs) else float(rs),
+                                 "onm": onm_v,
                                  "signal_close": float(self.close[sym][i]),
                                  "atr": float(self.atr14[sym][i]),
                                  "sector": self.sectors.get(sym, "Unknown")}
-        key_fn = (lambda c: (c["rs63"] if c["rs63"] is not None else -9)) if rank_by == "rs" \
-            else (lambda c: c["score"])
+        if rank_by == "rs":
+            key_fn = lambda c: (c["rs63"] if c["rs63"] is not None else -9)  # noqa: E731
+        elif rank_by == "onm":  # ③ Lou-Polk 隔夜动量排序
+            key_fn = lambda c: (c["onm"] if c["onm"] is not None else -9)  # noqa: E731
+        else:
+            key_fn = lambda c: c["score"]  # noqa: E731
         return sorted(best.values(), key=key_fn, reverse=True)

@@ -31,6 +31,7 @@ class BtParams:
     allowed_setups: tuple = ("pullback_ma", "breakout_volume")
     min_rs: float | None = None  # 只做 63 日 RS ≥ min_rs 的强势股 (None = 不过滤)
     sector_top_k: int | None = None  # 只在行业动量前 K 名的行业里选 (None = 不过滤)
+    breadth_floor: float | None = None  # 宇宙站上200日线占比低于此值 → risk_on 降档 (None=关)
     rank_by: str = "score"  # 'score' = setup 强度 | 'rs' = 相对强度动量 (v1 验证的排序)
 
     def to_dict(self) -> dict:
