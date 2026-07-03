@@ -14,6 +14,7 @@ from typing import Dict, List
 import pandas as pd
 
 from ... import config
+from ...core.retrying import retry_call
 from .base import looks_like_split, normalize_df
 
 log = logging.getLogger("swing2.providers.databento")
@@ -53,14 +54,19 @@ class DatabentoProvider:
         uniq = list(dict.fromkeys(s.upper() for s in symbols if s))
         for i in range(0, len(uniq), _CHUNK):
             chunk = uniq[i : i + _CHUNK]
-            try:
+            def _fetch(c=chunk):
                 data = self._client.timeseries.get_range(
-                    dataset=self._dataset, symbols=chunk, schema="ohlcv-1d",
+                    dataset=self._dataset, symbols=c, schema="ohlcv-1d",
                     start=start, end=end,
                 )
-                df = data.to_df(map_symbols=True)  # ≥0.40 必须 map_symbols 才有 symbol 列
-            except Exception as exc:  # noqa: BLE001 — 单批失败不影响其它批
-                log.warning("databento chunk %d failed: %s", i // _CHUNK, exc)
+                return data.to_df(map_symbols=True)  # ≥0.40 必须 map_symbols 才有 symbol 列
+
+            try:
+                # API 抖动指数退避重试; 读操作天然幂等
+                df = retry_call(_fetch, attempts=3, base_delay=2.0, max_delay=20.0,
+                                label=f"databento chunk {i // _CHUNK}")
+            except Exception as exc:  # noqa: BLE001 — 单批最终失败不影响其它批
+                log.warning("databento chunk %d failed after retries: %s", i // _CHUNK, exc)
                 continue
             if df is None or df.empty or "symbol" not in df.columns:
                 continue

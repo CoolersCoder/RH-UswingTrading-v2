@@ -20,7 +20,7 @@ log = logging.getLogger("swing2.providers.yfinance")
 
 _CHUNK = 100
 _SLEEP_BETWEEN = 1.5
-_RETRY_BACKOFF = 8.0
+_RETRY_DELAYS = (8.0, 16.0)  # 指数退避
 _BREAKER_AFTER = 2  # 连续失败批数
 
 
@@ -40,7 +40,7 @@ class YFinanceProvider:
             if i > 0:
                 time.sleep(_SLEEP_BETWEEN)
             raw = None
-            for attempt in (1, 2):
+            for attempt, delay in enumerate((*_RETRY_DELAYS, None), 1):
                 try:
                     raw = yf.download(
                         [s.replace(".", "-") for s in chunk], start=start, end=end,
@@ -48,10 +48,10 @@ class YFinanceProvider:
                         group_by="column", threads=False,
                     )
                     break
-                except Exception as exc:  # noqa: BLE001 — 限流/网络, 退避一次
+                except Exception as exc:  # noqa: BLE001 — 限流/网络, 指数退避
                     log.warning("yfinance chunk %d attempt %d failed: %s", i // _CHUNK, attempt, exc)
-                    if attempt == 1:
-                        time.sleep(_RETRY_BACKOFF)
+                    if delay is not None:
+                        time.sleep(delay)
             if raw is None or getattr(raw, "empty", True):
                 consecutive_fails += 1
                 if consecutive_fails >= _BREAKER_AFTER:
