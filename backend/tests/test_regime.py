@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from app.regime import evaluate, _distribution_days
+from app.strategy.regime import evaluate, _distribution_days
 
 
 def _spy(closes, vols=None):

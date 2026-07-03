@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 
-from . import store
+from ..core import store
 from .broker import Broker, BrokerError
 
 log = logging.getLogger("swing2.ladder")

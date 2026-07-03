@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any, Iterable, Optional
 
-from . import config
+from .. import config
 
 _lock = threading.Lock()
 _conn: Optional[sqlite3.Connection] = None

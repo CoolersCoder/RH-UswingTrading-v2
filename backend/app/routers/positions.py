@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .. import db, reports
-from .. import executor as executor_mod
+from ..core import db
+from ..services import reports
+from ..trading import executor as executor_mod
 
 router = APIRouter(tags=["positions"])
 

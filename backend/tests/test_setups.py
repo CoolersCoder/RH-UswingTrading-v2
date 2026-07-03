@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from app.setups import build_context, setup_breakout_volume, setup_pullback_to_ma
+from app.strategy.setups import build_context, setup_breakout_volume, setup_pullback_to_ma
 
 
 def _mk_df(closes, volumes=None):

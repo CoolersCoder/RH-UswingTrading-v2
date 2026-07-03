@@ -6,7 +6,7 @@ import logging
 import smtplib
 from email.mime.text import MIMEText
 
-from . import config
+from .. import config
 
 log = logging.getLogger("swing2.notify")
 

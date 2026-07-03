@@ -13,7 +13,7 @@ from typing import Dict, List
 
 import pandas as pd
 
-from .. import config
+from ... import config
 from .base import looks_like_split, normalize_df
 
 log = logging.getLogger("swing2.providers.databento")

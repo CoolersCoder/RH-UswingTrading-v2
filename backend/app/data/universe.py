@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from typing import Dict, List
 
-from . import db
+from ..core import db
 
 _SP500_KV = "sp500_universe"
 _SP500_SECTORS_KV = "sp500_sectors"

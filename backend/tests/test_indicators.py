@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from app.indicators import atr, rsi, sma, relative_strength_rating
+from app.strategy.indicators import atr, rsi, sma, relative_strength_rating
 
 
 def _df(closes, highs=None, lows=None):

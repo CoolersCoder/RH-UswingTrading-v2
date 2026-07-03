@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .. import bars, monitor, scheduler, universe
+from ..data import bars, universe
+from ..services import scheduler
+from ..trading import monitor
 
 router = APIRouter(tags=["admin"])
 
@@ -32,7 +34,7 @@ def jobs() -> dict:
 
 @router.get("/admin/data-health")
 def data_health() -> dict:
-    from .. import db
+    from ..core import db
 
     n = db.query_one("SELECT COUNT(*) c, COUNT(DISTINCT symbol) s, MAX(date) d FROM bars")
     return {"bars_rows": n["c"], "symbols": n["s"], "last_date": n["d"]}

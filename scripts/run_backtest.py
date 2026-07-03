@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app import bars, db, universe  # noqa: E402
+from app.core import db  # noqa: E402
 from app.backtest import BtParams, Precomputed, run_portfolio, walk_forward  # noqa: E402
 from app.backtest.service import build_precomputed  # noqa: E402
 

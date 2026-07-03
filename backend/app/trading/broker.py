@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from . import config
+from .. import config
 
 log = logging.getLogger("swing2.broker")
 

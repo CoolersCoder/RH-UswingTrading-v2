@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .. import db
-from ..broker import BrokerError, get_broker
+from ..core import db
+from ..trading.broker import BrokerError, get_broker
 
 router = APIRouter(tags=["orders"])
 

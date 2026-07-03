@@ -15,7 +15,11 @@ import logging
 
 from fastapi import HTTPException
 
-from . import bars, config, risk, sizing, store
+from .. import config
+from ..core import db, store
+from ..data import bars
+from ..strategy import sizing
+from . import risk
 from .broker import BrokerError, get_broker
 
 log = logging.getLogger("swing2.executor")
@@ -164,7 +168,7 @@ def time_stop_sweep(day: str | None = None) -> dict:
 
 def trading_days_ahead(start_day: str, n: int) -> str:
     """从 start_day (含) 起第 n 个交易日的日期 —— 用 SPY 日历推算, 不足时按自然日兜底。"""
-    rows = bars.db.query(
+    rows = db.query(
         "SELECT DISTINCT date FROM bars WHERE symbol = 'SPY' AND date >= ? ORDER BY date LIMIT ?",
         (start_day, max(n, 1)),
     )

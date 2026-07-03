@@ -16,7 +16,7 @@ from typing import Dict, Iterable, List, Optional
 
 import pandas as pd
 
-from . import db
+from ..core import db
 
 
 def today_str() -> str:

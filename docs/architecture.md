@@ -20,6 +20,24 @@
 PositionMonitor 抢同一账户」的事故。v2 一个进程一个监控器一个账户, 结构性消灭
 这类问题。
 
+## 分层结构 (单体内部按层分包, 依赖只允许向下)
+
+```
+app/
+├── main.py      入口: 中间件(request-id/全局异常兜底) + 深度 /healthz + 路由挂载
+├── config.py    配置单一出口 + assert_production_safe 启动校验 + VERSION
+├── routers/     API 层 (每资源一个文件)
+├── services/    支撑服务: scheduler / reports / notify / ai
+├── trading/     交易执行: broker / risk(唯一闸门) / executor / ladder / monitor
+├── strategy/    策略纯函数: indicators / setups / regime / sizing / screener
+├── data/        数据: bars / universe / providers/(yfinance→databento→alpaca)
+├── core/        基础设施: db(SQLite WAL+迁移) / store(台账 CRUD)
+└── backtest/    回测包 (依赖 strategy + data + core)
+```
+
+依赖方向 routers → services → trading → strategy → data → core → config;
+唯一的例外是 trading.monitor 引用 services.{notify,reports} 两个叶子模块 (无环)。
+
 ## 数据流 (一个交易日)
 
 1. **08:30 ET premarket**: yfinance 增量拉 14 天日线 → `regime.snapshot_today()`

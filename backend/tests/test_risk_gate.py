@@ -3,7 +3,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app import risk
+from app.trading import risk
 
 
 @pytest.fixture()

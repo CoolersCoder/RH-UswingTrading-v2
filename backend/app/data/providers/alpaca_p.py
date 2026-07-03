@@ -12,7 +12,7 @@ from typing import Dict, List
 import pandas as pd
 import requests
 
-from .. import config
+from ... import config
 from .base import normalize_df
 
 log = logging.getLogger("swing2.providers.alpaca")

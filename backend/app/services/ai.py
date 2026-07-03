@@ -11,7 +11,9 @@ import time
 
 import requests
 
-from . import bars, config, db
+from .. import config
+from ..core import db
+from ..data import bars
 
 log = logging.getLogger("swing2.ai")
 

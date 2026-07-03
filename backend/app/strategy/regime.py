@@ -20,7 +20,9 @@ from dataclasses import asdict, dataclass
 
 import pandas as pd
 
-from . import bars, config, db
+from .. import config
+from ..core import db
+from ..data import bars
 
 _LOOKBACK = 25
 _DIST_DROP = -0.002  # -0.2%

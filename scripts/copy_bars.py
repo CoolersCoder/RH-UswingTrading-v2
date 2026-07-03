@@ -12,7 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app import config, db  # noqa: E402
+from app import config  # noqa: E402
+from app.core import db  # noqa: E402
 
 V1_DB = "/Users/ray/Project/RH-SwingTrade/data/swingtrade.db"
 _COLS = "symbol, date, open, high, low, close, volume, in_universe, screened_rank, held, source, updated_at"

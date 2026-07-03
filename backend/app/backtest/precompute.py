@@ -16,9 +16,9 @@ class Precomputed:
 
     def __init__(self, all_bars: Dict[str, pd.DataFrame], sectors: Dict[str, str],
                  min_price: float, min_dollar_vol: float, dist_throttle: int = 5):
-        from ..indicators import atr as atr_fn
-        from ..indicators import rsi as rsi_fn
-        from ..indicators import sma as sma_fn
+        from ..strategy.indicators import atr as atr_fn
+        from ..strategy.indicators import rsi as rsi_fn
+        from ..strategy.indicators import sma as sma_fn
 
         spy = all_bars["SPY"]
         self.calendar = spy.index

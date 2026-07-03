@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .. import bars
-from .. import risk as risk_mod
-from ..broker import BrokerError, get_broker
+from ..data import bars
+from ..trading import risk as risk_mod
+from ..trading.broker import BrokerError, get_broker
 
 router = APIRouter(tags=["risk"])
 

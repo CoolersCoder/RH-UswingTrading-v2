@@ -32,20 +32,25 @@ curl http://127.0.0.1:8500/healthz        # 应答 {"service":"swing2",...}
    [docs/strategy.md](docs/strategy.md#phase-1-结论)）。禁止在代码/UI 出现任何
    收益保证措辞。实盘讨论的前提是记分卡全绿（`/api/pnl/scorecard`）。
 
-## 目录地图
+## 目录地图 (分层架构, 依赖只允许向下)
 
-| 路径 | 职责 |
-|---|---|
-| `backend/app/config.py` | 全部环境配置, 单一出口 |
-| `backend/app/db.py` | SQLite WAL + 加列式自动迁移 |
-| `backend/app/{indicators,setups,regime,sizing,screener}.py` | 策略层 (纯函数, 回测/实盘共用) |
-| `backend/app/backtest/` | 回测包: params/precompute/portfolio/stats/service |
-| `backend/app/{broker,risk,executor,ladder,monitor,store}.py` | 执行层 |
-| `backend/app/{scheduler,reports,notify,ai}.py` | 编排/报表/告警/AI顾问 |
-| `backend/app/routers/` | API 端点 (见 [docs/api.md](docs/api.md)) |
-| `web/app/` | 7 个页面; `web/components/` UI 组件; `web/lib/api.ts` 唯一 fetch 出口 |
-| `scripts/` | copy_bars / backfill_bars / run_backtest |
-| `data/swing2.db` | 唯一数据库 (bars 240 万行, 2013→今) |
+| 层 | 路径 | 职责 |
+|---|---|---|
+| 入口 | `backend/app/main.py` | FastAPI + 中间件(request-id/异常兜底) + 深度 /healthz |
+| 配置 | `backend/app/config.py` | 全部环境配置单一出口 + 启动安全校验 + VERSION |
+| API | `backend/app/routers/` | 端点 (见 [docs/api.md](docs/api.md)), 只调 services/trading/strategy |
+| 服务 | `backend/app/services/` | scheduler(作业) / reports(报表) / notify(告警) / ai(顾问) |
+| 交易 | `backend/app/trading/` | broker / **risk(唯一下单闸门)** / executor / ladder / monitor |
+| 策略 | `backend/app/strategy/` | 纯函数: indicators / setups / regime / sizing / screener |
+| 数据 | `backend/app/data/` | bars / universe / providers(多源降级链) |
+| 基础 | `backend/app/core/` | db(SQLite+迁移) / store(台账 CRUD) |
+| 回测 | `backend/app/backtest/` | params / precompute / portfolio / stats / service |
+| 前端 | `web/app/` 页面; `web/components/` 组件; `web/lib/api.ts` 唯一 fetch 出口 |
+| 脚本 | `scripts/` | copy_bars / backfill_bars / run_backtest / install_launchd |
+| 数据库 | `data/swing2.db` | 唯一数据库 (bars 240 万行, 2013→今) |
+
+依赖方向: routers → services → trading → strategy → data → core → config。
+反向 import = 架构违规 (services 被 trading 引用的只有 notify/reports 两个叶子)。
 
 ## 常用操作
 

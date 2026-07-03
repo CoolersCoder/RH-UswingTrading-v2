@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import logging
 
-from . import bars, config, executor, ladder, notify, reports, risk, store
+from .. import config
+from ..core import db, store
+from ..data import bars
+from ..services import notify, reports
+from . import executor, ladder, risk
 from .broker import BrokerError, get_broker
 
 log = logging.getLogger("swing2.monitor")
@@ -71,8 +75,6 @@ def _time_stop_backstop(broker, day: str) -> dict:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from . import executor as executor_mod
-
     if not broker.is_market_open():
         return {"closed": []}
     now_et = datetime.now(ZoneInfo("America/New_York"))
@@ -82,7 +84,7 @@ def _time_stop_backstop(broker, day: str) -> dict:
         due = pos.get("time_stop_date") or "9999"
         if due < day or (due == day and late_today):
             try:
-                executor_mod.manual_close(pos["id"], reason="time_stop")
+                executor.manual_close(pos["id"], reason="time_stop")
                 closed.append(pos["symbol"])
                 if due < day:
                     notify.alert(f"逾期时间止损补刀: {pos['symbol']} (应于 {due} 平仓)",
@@ -213,15 +215,11 @@ def _exit_reason(pos: dict, sells: list[dict]) -> str:
 
 
 def _trades_for_position(pos_id: int) -> list[dict]:
-    from . import db
-
     return [dict(r) for r in db.query(
         "SELECT * FROM trades WHERE position_id = ? ORDER BY filled_at", (pos_id,))]
 
 
 def _holding_days(pos: dict, day: str) -> int:
-    from . import db
-
     row = db.query_one(
         "SELECT COUNT(DISTINCT date) c FROM bars WHERE symbol = 'SPY' AND date >= ? AND date <= ?",
         (pos.get("opened_date") or day, day))

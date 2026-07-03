@@ -1,6 +1,6 @@
 import pytest
 
-from app.sizing import compute_position
+from app.strategy.sizing import compute_position
 
 
 def test_basic_sizing():

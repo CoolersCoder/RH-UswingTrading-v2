@@ -7,7 +7,8 @@ import subprocess
 import time
 from typing import List
 
-from .. import config, db
+from .. import config
+from ..core import db
 from .params import BtParams
 from .portfolio import run_portfolio
 from .precompute import Precomputed
@@ -24,7 +25,7 @@ def _git_hash() -> str:
 
 
 def build_precomputed(p: BtParams) -> Precomputed:
-    from .. import bars, universe
+    from ..data import bars, universe
 
     all_bars = bars.read_all(start="2013-01-01")
     return Precomputed(all_bars, universe.sectors(), p.min_price, p.min_dollar_vol, p.dist_throttle)

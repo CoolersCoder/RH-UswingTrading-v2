@@ -13,6 +13,11 @@ from dotenv import load_dotenv
 REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(REPO_ROOT / ".env")
 
+try:
+    VERSION = (REPO_ROOT / "VERSION").read_text().strip()
+except OSError:
+    VERSION = "dev"
+
 
 def _flag(name: str, default: bool = False) -> bool:
     raw = os.getenv(name, "").strip().lower()
@@ -106,3 +111,27 @@ def halt_default() -> bool:
 def is_paper() -> bool:
     """精确匹配 paper 主机 —— 其它一律视为实盘（fail-safe, v1 约定）。"""
     return APCA_BASE_URL.rstrip("/").endswith("paper-api.alpaca.markets")
+
+
+def assert_production_safe() -> list[str]:
+    """启动时的配置安全校验。致命组合直接抛异常拒绝启动, 可疑组合返回告警列表。
+
+    (模式借鉴 UswingTrader config.assert_production_safe)
+    """
+    warnings: list[str] = []
+    if not is_paper():
+        if not ALLOW_LIVE_TRADING:
+            raise RuntimeError(
+                "APCA_BASE_URL 指向非 paper 主机但 ALLOW_LIVE_TRADING=false — 配置矛盾, 拒绝启动。"
+            )
+        if not API_TOKEN:
+            raise RuntimeError("实盘模式必须设置 SWING2_API_TOKEN — 拒绝无鉴权实盘。")
+        if TRADE_MODE == "auto":
+            warnings.append("实盘 + TRADE_MODE=auto: 全自动实盘, 确认这是你要的。")
+    if "*" in CORS_ORIGINS:
+        warnings.append("CORS 允许 * — 任何网页都能调本 API。")
+    if RISK_PER_TRADE_PCT > 0.02:
+        warnings.append(f"单笔风险 {RISK_PER_TRADE_PCT*100:.1f}% > 2% — 远超设计值, 确认不是手滑。")
+    if DAILY_LOSS_HARD_PCT and DAILY_LOSS_SOFT_PCT and DAILY_LOSS_HARD_PCT <= DAILY_LOSS_SOFT_PCT:
+        warnings.append("硬熔断阈值 ≤ 软熔断阈值 — 层级颠倒。")
+    return warnings

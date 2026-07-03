@@ -7,7 +7,8 @@ import time
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from .. import bars, db
+from ..core import db
+from ..data import bars
 
 router = APIRouter(tags=["journal"])
 

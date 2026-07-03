@@ -16,7 +16,8 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from . import config, db
+from .. import config
+from ..core import db
 
 _HALT_KV = "halt_trading"
 _BREAKER_KV = "daily_breaker"  # {"day": "...", "level": "soft"|"hard"}

@@ -11,7 +11,10 @@ from dataclasses import asdict, dataclass
 
 import pandas as pd
 
-from . import bars, config, db, regime, universe
+from .. import config
+from ..core import db
+from ..data import bars, universe
+from . import regime
 from .setups import SETUPS, build_context
 
 

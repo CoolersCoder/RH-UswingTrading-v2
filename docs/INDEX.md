@@ -14,15 +14,17 @@
 
 | 主题 | 文件 |
 |---|---|
-| 环境配置 | `/.env` (真实, gitignored) · `/.env.example` (模板+注释) |
-| 风控闸门 | `backend/app/risk.py` |
-| 梯子状态机 | `backend/app/ladder.py` |
-| 监控/自愈/熔断 | `backend/app/monitor.py` |
+| 环境配置 | `/.env` (真实, gitignored) · `/.env.example` (模板+注释) · `backend/app/config.py` |
+| 风控闸门 | `backend/app/trading/risk.py` |
+| 梯子状态机 | `backend/app/trading/ladder.py` |
+| 监控/自愈/熔断/时停兜底 | `backend/app/trading/monitor.py` |
+| 多源数据链 | `backend/app/data/providers/` (yfinance→databento→alpaca) |
 | 回测引擎 | `backend/app/backtest/` (包, 5 个模块) |
-| 调度作业表 | `backend/app/scheduler.py` 模块 docstring |
-| 数据库 schema | `backend/app/db.py` `_SCHEMA` |
+| 调度作业表 | `backend/app/services/scheduler.py` 模块 docstring |
+| 数据库 schema | `backend/app/core/db.py` `_SCHEMA` |
 | 前端设计令牌 | `web/tailwind.config.ts` |
 | 回测脚本 | `scripts/run_backtest.py` (quick/gate/grid/grid2/grid3/v1check) |
+| launchd 部署 | `scripts/install_launchd.sh` + `scripts/launchd/*.plist` |
 
 ## 状态速览 (2026-07-03)
 

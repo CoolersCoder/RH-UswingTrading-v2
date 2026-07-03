@@ -7,7 +7,7 @@ from typing import Dict, List
 
 import pandas as pd
 
-from .. import config
+from ... import config
 
 log = logging.getLogger("swing2.providers")
 

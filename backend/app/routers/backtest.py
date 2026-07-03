@@ -7,7 +7,7 @@ import json
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from .. import db
+from ..core import db
 from ..backtest import BtParams
 from ..backtest.service import run_and_store
 

@@ -3,8 +3,8 @@
 import numpy as np
 import pandas as pd
 
-from app.providers.base import looks_like_split, normalize_df
-from app.providers.chain import FallbackChain
+from app.data.providers.base import looks_like_split, normalize_df
+from app.data.providers.chain import FallbackChain
 
 
 def _df(closes):

@@ -20,8 +20,13 @@ from pathlib import Path
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from . import ai, bars, config, db, monitor, regime, screener, store, universe
-from . import executor as executor_mod
+from .. import config
+from ..core import db, store
+from ..data import bars, universe
+from ..strategy import regime, screener
+from ..trading import monitor
+from ..trading import executor as executor_mod
+from . import ai
 
 log = logging.getLogger("swing2.scheduler")
 
@@ -113,12 +118,37 @@ def job_backup() -> dict:
 
 
 def job_weekly() -> dict:
-    """周日: 全量增量刷新 + 宇宙/行业更新 (备份已由每日作业负责)。"""
+    """周日: 全量增量刷新 + 宇宙/行业更新 + 日志轮转 (备份已由每日作业负责)。"""
     syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
     cap = bars.capture_batch(syms, lookback_days=30)
     universe.sp500_universe(refresh_days=0)
     universe.sectors(refresh_days=0)
-    return {"captured": cap.get("captured"), "by_provider": cap.get("by_provider")}
+    rotated = _rotate_logs()
+    return {"captured": cap.get("captured"), "by_provider": cap.get("by_provider"),
+            "logs_rotated": rotated}
+
+
+def _rotate_logs(max_mb: int = 50, keep: int = 4) -> list[str]:
+    """超过 max_mb 的日志 gzip 归档, 保留最近 keep 份。截断而非删除 —
+    launchd 持有的文件描述符继续有效, 不用重启服务。"""
+    import gzip
+    import shutil as _shutil
+
+    rotated = []
+    log_dir = config.REPO_ROOT / "logs"
+    for f in log_dir.glob("*.log"):
+        if not f.exists() or f.stat().st_size < max_mb * 1024 * 1024:
+            continue
+        stamp = datetime.now().strftime("%Y%m%d")
+        gz = log_dir / f"{f.stem}-{stamp}.log.gz"
+        with open(f, "rb") as src, gzip.open(gz, "wb") as dst:
+            _shutil.copyfileobj(src, dst)
+        f.write_text("")
+        rotated.append(gz.name)
+        old = sorted(log_dir.glob(f"{f.stem}-*.log.gz"))
+        for stale in old[:-keep]:
+            stale.unlink()
+    return rotated
 
 
 def start() -> None:

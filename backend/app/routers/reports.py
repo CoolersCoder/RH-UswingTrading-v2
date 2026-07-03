@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .. import reports as reports_mod
+from ..services import reports as reports_mod
 
 router = APIRouter(tags=["reports"])
 
