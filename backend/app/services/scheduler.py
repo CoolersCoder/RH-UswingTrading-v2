@@ -64,7 +64,10 @@ def job_premarket() -> dict:
     for c in cands:
         bars.mark_membership(c.symbol, day, in_universe=True,
                              screened_rank=cands.index(c) + 1)
-    ai.morning_brief({"state": snap.state, "note": snap.note},
+    sec_ranks = db.get_kv("sector_momentum") or {}
+    top_sectors = [s for s, r in sorted(sec_ranks.items(), key=lambda kv: kv[1])[:3]]
+    ai.morning_brief({"state": snap.state, "note": snap.note,
+                      "行业动量前三(资金正在涌入)": top_sectors},
                      [{"symbol": c.symbol, "setup": c.setup, "score": c.score} for c in cands])
     ai.event_radar([p["symbol"] for p in held])  # 事件雷达: 持仓的已知二元事件
     log.info("premarket %s: regime=%s cands=%d plans=%s captured=%s",

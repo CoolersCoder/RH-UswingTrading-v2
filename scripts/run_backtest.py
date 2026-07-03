@@ -65,6 +65,28 @@ def main() -> None:
         print(json.dumps(wf, indent=2, ensure_ascii=False))
         db.set_kv("walk_forward_default", wf)
 
+    elif mode == "sector":
+        # 用户假设检验: 「热点/行业趋势缩小选股范围」的可回测版本 = 行业动量 top-K 过滤
+        # 基线 = 现行配置 (all3/T1=0.75/T2=2/ts=5), 成本 3bps (现实口径)
+        p0 = BtParams()
+        pre = _pre(p0)
+        rows = []
+        for k in (None, 3, 4, 5):
+            p = BtParams(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0,
+                         allowed_setups=("oversold_snapback", "pullback_ma", "breakout_volume"),
+                         sector_top_k=k)
+            wf = walk_forward(pre, p, WINDOWS)
+            agg = {"sector_top_k": k or "off",
+                   "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}'}
+            ws = wf["windows"]
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct", "cash_in_day_pct", "trades"):
+                vals = [w.get(key) for w in ws if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_sector", rows)
+
     elif mode == "grid2":
         # 第二轮: RS 动量过滤/排序 × 更长时停 × 更远 T2 (第一轮 18 组全灭的教训: 持仓太短没有边际)
         p0 = BtParams()

@@ -31,7 +31,7 @@ class FakePre:
         self.signals = {"pullback_ma": {"TST": (mask, np.full(n, 80.0))},
                         "breakout_volume": {}, "oversold_snapback": {}}
 
-    def candidates_at(self, i, allowed, min_rs=None, rank_by="score"):
+    def candidates_at(self, i, allowed, min_rs=None, rank_by="score", sector_top_k=None):
         out = []
         for key in allowed:
             for sym, (mask, score) in self.signals.get(key, {}).items():

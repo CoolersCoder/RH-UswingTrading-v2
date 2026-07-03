@@ -80,6 +80,10 @@ def scan(
 
     from ..data import earnings
 
+    # 行业动量排名 (「新闻热点」的可回测孪生): 只在资金正在涌入的行业里选
+    sec_ranks = sector_momentum_ranks(all_bars, universe.sectors())
+    db.set_kv("sector_momentum", sec_ranks)  # 晨报解说用
+
     today = bars.today_str()
     raw: list[Candidate] = []
     for sym, df in all_bars.items():
@@ -146,11 +150,39 @@ def scan(
         mc = max_corr_against(c.symbol, accepted_syms, all_bars)
         if mc is not None and mc > config.MAX_PAIRWISE_CORR:
             continue
+        if config.SECTOR_TOP_K > 0 and sec_ranks:
+            rank = sec_ranks.get(c.sector)
+            if rank is None or rank > config.SECTOR_TOP_K:
+                continue
+            c.features["sector_rank"] = rank
         sector_counts[c.sector] = sector_counts.get(c.sector, 0) + 1
         accepted_syms.append(c.symbol)
         c.features["max_corr_with_book"] = round(mc, 2) if mc is not None else None
         out.append(c)
     return out
+
+
+def sector_momentum_ranks(all_bars: dict[str, pd.DataFrame],
+                          sector_map: dict[str, str]) -> dict[str, int]:
+    """行业动量排名: 各行业成员股 63 日相对 SPY 超额收益的中位数, 降序排名 (1=最强)。
+
+    与回测 precompute 同一口径 (tests 对拍)。数据不足的标的自动跳过。"""
+    spy = all_bars.get("SPY")
+    if spy is None or len(spy) < 64:
+        return {}
+    spy_ret = float(spy["close"].iloc[-1] / spy["close"].iloc[-64] - 1)
+    by_sector: dict[str, list[float]] = {}
+    for sym, df in all_bars.items():
+        sec = sector_map.get(sym)
+        if not sec or sec == "Unknown" or df is None or len(df) < 64:
+            continue
+        rs = float(df["close"].iloc[-1] / df["close"].iloc[-64] - 1) - spy_ret
+        by_sector.setdefault(sec, []).append(rs)
+    import statistics
+
+    scores = {sec: statistics.median(v) for sec, v in by_sector.items() if v}
+    ranked = sorted(scores, key=lambda s: scores[s], reverse=True)
+    return {sec: i + 1 for i, sec in enumerate(ranked)}
 
 
 def corr63(a: pd.DataFrame, b: pd.DataFrame) -> float | None:

@@ -76,3 +76,34 @@ def test_max_corr_against_finds_the_clone():
 
 def test_max_corr_against_empty_book():
     assert max_corr_against("AAA", [], {"AAA": _df([0.01] * 80)}) is None
+
+
+# ---------------------------------------------------------------- sector momentum
+
+def test_sector_momentum_ranks_orders_by_median_rs():
+    from app.strategy.screener import sector_momentum_ranks
+
+    def mk(rets):
+        closes = 100 * np.cumprod(1 + np.asarray(rets))
+        idx = pd.date_range("2026-03-01", periods=len(closes), freq="B")
+        return pd.DataFrame({"open": closes, "high": closes, "low": closes,
+                             "close": closes, "volume": 1e6}, index=idx)
+
+    n = 70
+    all_bars = {
+        "SPY": mk([0.001] * n),
+        "HOT1": mk([0.004] * n), "HOT2": mk([0.0045] * n),   # 强行业
+        "COLD1": mk([-0.002] * n), "COLD2": mk([-0.001] * n),  # 弱行业
+        "MID1": mk([0.002] * n),
+    }
+    sector_map = {"HOT1": "Tech", "HOT2": "Tech", "COLD1": "Energy",
+                  "COLD2": "Energy", "MID1": "Health"}
+    ranks = sector_momentum_ranks(all_bars, sector_map)
+    assert ranks["Tech"] == 1
+    assert ranks["Health"] == 2
+    assert ranks["Energy"] == 3
+
+
+def test_sector_momentum_empty_without_spy():
+    from app.strategy.screener import sector_momentum_ranks
+    assert sector_momentum_ranks({}, {}) == {}

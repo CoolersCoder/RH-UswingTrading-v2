@@ -181,7 +181,8 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
             sec_counts: Dict[str, int] = {}
             for pos in open_pos:
                 sec_counts[pos.sector] = sec_counts.get(pos.sector, 0) + 1
-            for cand in pre.candidates_at(i, allowed, min_rs=p.min_rs, rank_by=p.rank_by):
+            for cand in pre.candidates_at(i, allowed, min_rs=p.min_rs, rank_by=p.rank_by,
+                                          sector_top_k=p.sector_top_k):
                 if len(pending) >= capacity:
                     break
                 if cand["symbol"] in held_syms:

@@ -104,6 +104,29 @@ class Precomputed:
             self.signals["breakout_volume"][sym] = (_re(bo.astype(float)), _re(bo_score))
             self.signals["oversold_snapback"][sym] = (_re(os_mask.astype(float)), _re(os_score))
 
+        # ---- 行业动量: 每日每行业成员 rs63 中位数 → 当日行业排名 (1=最强) ----
+        # 「新闻热点」的可回测孪生: 资金涌向哪个主题, 行业 RS 会先于头条显形。
+        import warnings as _warnings
+
+        members: Dict[str, list] = {}
+        for sym in self.symbols:
+            sec = sectors.get(sym, "Unknown")
+            if sec != "Unknown":
+                members.setdefault(sec, []).append(sym)
+        sec_names = sorted(members)
+        self.sector_rank: Dict[str, np.ndarray] = {}
+        if sec_names:
+            scores = np.full((len(sec_names), n), np.nan)
+            with _warnings.catch_warnings():
+                _warnings.simplefilter("ignore", category=RuntimeWarning)
+                for si, sec in enumerate(sec_names):
+                    mat = np.vstack([self.rs63[s] for s in members[sec]])
+                    scores[si] = np.nanmedian(mat, axis=0)
+            # 分数高 → 排名小; NaN 排最后
+            order = (-np.nan_to_num(scores, nan=-9e9)).argsort(axis=0).argsort(axis=0) + 1
+            for si, sec in enumerate(sec_names):
+                self.sector_rank[sec] = order[si]
+
         # regime 状态码: 0 risk_on / 1 caution / 2 risk_off / 3 unknown
         self.regime_state = np.full(n, 3, dtype=int)
         for i in range(n):
@@ -118,7 +141,8 @@ class Precomputed:
                 self.regime_state[i] = 0
 
     def candidates_at(self, i: int, allowed_setups: tuple,
-                      min_rs: float | None = None, rank_by: str = "score") -> List[dict]:
+                      min_rs: float | None = None, rank_by: str = "score",
+                      sector_top_k: int | None = None) -> List[dict]:
         """第 i 天收盘后的候选（每标的取最高分 setup）。
 
         min_rs:  只要 63 日 RS ≥ min_rs 的强势股（None = 不过滤）。
@@ -132,6 +156,10 @@ class Precomputed:
                 rs = self.rs63[sym][i]
                 if min_rs is not None and (np.isnan(rs) or rs < min_rs):
                     continue
+                if sector_top_k:
+                    ranks = self.sector_rank.get(self.sectors.get(sym, "Unknown"))
+                    if ranks is None or ranks[i] > sector_top_k:
+                        continue
                 prev = best.get(sym)
                 if prev is None or score[i] > prev["score"]:
                     best[sym] = {"symbol": sym, "setup": key, "score": float(score[i]),
