@@ -1,0 +1,145 @@
+"""APScheduler 作业编排 (America/New_York)。
+
+作业表:
+  08:30 一~五  premarket        增量K线 → regime 快照 → 选股 → 写 plans (+可选 AI 简报)
+  09:35 一~五  execute_entries  跳空过滤 → 风控 → 市价入场
+  09:40-15:55  monitor_tick     每 5 分钟: 成交同步 → 梯子迁移 → 止损自愈 → 熔断
+  15:50 一~五  time_stop        到期持仓市价平余仓
+  16:15 一~五  eod_reconcile    最终对账 → daily_pnl → 结果标签 (+可选 AI 复盘)
+  周日 18:00   weekly           全量数据维护 + DB 备份
+
+TRADE_MODE=confirm 时 premarket 只写 proposed 计划 (等网页批准), 10:30 过期。
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from . import ai, bars, config, db, monitor, regime, screener, store, universe
+from . import executor as executor_mod
+
+log = logging.getLogger("swing2.scheduler")
+
+_TZ = "America/New_York"
+_scheduler: BackgroundScheduler | None = None
+
+
+def job_premarket() -> dict:
+    """盘前: 增量数据 → regime → 选股 → plans。"""
+    day = bars.today_str()
+    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
+    cap = bars.capture_batch(syms, lookback_days=14)
+    snap = regime.snapshot_today()
+
+    held = store.open_positions()
+    held_syms = {p["symbol"] for p in held}
+    sector_map = universe.sectors()
+    held_sectors: dict[str, int] = {}
+    for p in held:
+        s = sector_map.get(p["symbol"], "Unknown")
+        held_sectors[s] = held_sectors.get(s, 0) + 1
+
+    capacity = max(0, min(config.MAX_NEW_ENTRIES_PER_DAY,
+                          snap.max_positions_allowed - len(held)))
+    cands = screener.scan(snap=snap, top_k=capacity,
+                          held_symbols=held_syms, held_sectors=held_sectors) if capacity else []
+    auto = config.TRADE_MODE == "auto"
+    ids = screener.write_plans(cands, day, auto_approve=auto)
+
+    for c in cands:
+        bars.mark_membership(c.symbol, day, in_universe=True,
+                             screened_rank=cands.index(c) + 1)
+    ai.morning_brief({"state": snap.state, "note": snap.note},
+                     [{"symbol": c.symbol, "setup": c.setup, "score": c.score} for c in cands])
+    log.info("premarket %s: regime=%s cands=%d plans=%s captured=%s",
+             day, snap.state, len(cands), ids, cap.get("captured"))
+    return {"day": day, "regime": snap.state, "candidates": len(cands), "plan_ids": ids}
+
+
+def job_execute() -> dict:
+    return executor_mod.execute_day()
+
+
+def job_monitor() -> dict:
+    return monitor.tick()
+
+
+def job_time_stop() -> dict:
+    return executor_mod.time_stop_sweep()
+
+
+def job_expire_stale_plans() -> None:
+    """confirm 模式: 10:30 还没批准的计划过期。"""
+    day = bars.today_str()
+    for p in store.plans_for_day(day, status="proposed"):
+        store.set_plan_status(p["id"], "expired", "10:30 前未获批准")
+
+
+def job_eod() -> dict:
+    out = monitor.eod_reconcile()
+    day = bars.today_str()
+    closed_today = [dict(r) for r in db.query(
+        "SELECT symbol, realized_pnl, return_pct, holding_days, exit_reason "
+        "FROM positions WHERE closed_date = ?", (day,))]
+    ai.post_mortem(closed_today)
+    return out
+
+
+def job_weekly() -> dict:
+    """周日: 全量增量刷新 + 宇宙/行业更新 + DB 备份。"""
+    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
+    cap = bars.capture_batch(syms, lookback_days=30)
+    universe.sp500_universe(refresh_days=0)
+    universe.sectors(refresh_days=0)
+    backup_dir = Path(config.DB_PATH).parent / "backups"
+    backup_dir.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d")
+    shutil.copy2(config.DB_PATH, backup_dir / f"swing2-{stamp}.db")
+    backups = sorted(backup_dir.glob("swing2-*.db"))
+    for old in backups[:-14]:
+        old.unlink()
+    return {"captured": cap.get("captured"), "backup": str(backup_dir / f"swing2-{stamp}.db")}
+
+
+def start() -> None:
+    global _scheduler
+    if _scheduler is not None:
+        return
+    sch = BackgroundScheduler(timezone=_TZ)
+    wd = "mon-fri"
+    sch.add_job(job_premarket, CronTrigger(day_of_week=wd, hour=8, minute=30, timezone=_TZ),
+                id="premarket", misfire_grace_time=1800)
+    sch.add_job(job_execute, CronTrigger(day_of_week=wd, hour=9, minute=35, timezone=_TZ),
+                id="execute", misfire_grace_time=600)
+    sch.add_job(job_monitor, CronTrigger(day_of_week=wd, hour="9-15", minute="*/5", timezone=_TZ),
+                id="monitor", misfire_grace_time=120)
+    sch.add_job(job_expire_stale_plans, CronTrigger(day_of_week=wd, hour=10, minute=30, timezone=_TZ),
+                id="expire_plans", misfire_grace_time=600)
+    sch.add_job(job_time_stop, CronTrigger(day_of_week=wd, hour=15, minute=50, timezone=_TZ),
+                id="time_stop", misfire_grace_time=300)
+    sch.add_job(job_eod, CronTrigger(day_of_week=wd, hour=16, minute=15, timezone=_TZ),
+                id="eod", misfire_grace_time=3600)
+    sch.add_job(job_weekly, CronTrigger(day_of_week="sun", hour=18, minute=0, timezone=_TZ),
+                id="weekly", misfire_grace_time=7200)
+    sch.start()
+    _scheduler = sch
+    log.info("scheduler started (%s), jobs: %s", _TZ, [j.id for j in sch.get_jobs()])
+
+
+def shutdown() -> None:
+    global _scheduler
+    if _scheduler is not None:
+        _scheduler.shutdown(wait=False)
+        _scheduler = None
+
+
+def jobs_status() -> list[dict]:
+    if _scheduler is None:
+        return []
+    return [{"id": j.id, "next_run": str(j.next_run_time)} for j in _scheduler.get_jobs()]

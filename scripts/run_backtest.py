@@ -1,0 +1,164 @@
+"""Phase 1 闸门: walk-forward + 参数网格 + v1 规则对拍。
+
+用法:
+  python scripts/run_backtest.py quick      # 单窗快跑 (2022-2026) 冒烟
+  python scripts/run_backtest.py v1check    # 用 v1 规则集对拍引擎 (2×ATR/3R/7天, 不分批)
+  python scripts/run_backtest.py gate       # 五窗 walk-forward, 默认参数
+  python scripts/run_backtest.py grid       # 参数网格 × 五窗, 输出汇总表
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from app import bars, db, universe  # noqa: E402
+from app.backtest import BtParams, Precomputed, run_portfolio, walk_forward  # noqa: E402
+from app.backtest.service import build_precomputed  # noqa: E402
+
+WINDOWS = [
+    ("2014-01-01", "2016-06-30"),
+    ("2016-07-01", "2018-12-31"),
+    ("2019-01-01", "2021-06-30"),
+    ("2021-07-01", "2023-12-31"),
+    ("2024-01-01", "2026-07-01"),
+]
+
+
+def _pre(p: BtParams) -> Precomputed:
+    t0 = time.time()
+    pre = build_precomputed(p)
+    print(f"precomputed {len(pre.symbols)} symbols x {pre.n} days in {time.time()-t0:.1f}s")
+    return pre
+
+
+def main() -> None:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "quick"
+    db.init_db()
+
+    if mode == "quick":
+        p = BtParams(start="2022-01-01", end="2026-07-01")
+        pre = _pre(p)
+        t0 = time.time()
+        r = run_portfolio(pre, p)
+        r.pop("equity_curve", None)
+        r.pop("daily", None)
+        print(f"sim in {time.time()-t0:.1f}s")
+        print(json.dumps(r, indent=2, ensure_ascii=False))
+
+    elif mode == "v1check":
+        # v1 规则集: 2×ATR 止损 / 3R 单目标 / 7 天时停 / 不分批 —— 对拍引擎可信度
+        p = BtParams(t1_frac=0.0, t2_r=3.0, time_stop_days=7,
+                     stop_mult_pullback=2.0, stop_mult_breakout=2.0)
+        pre = _pre(p)
+        wf = walk_forward(pre, p, WINDOWS)
+        print(json.dumps(wf, indent=2, ensure_ascii=False))
+
+    elif mode == "gate":
+        p = BtParams()
+        pre = _pre(p)
+        wf = walk_forward(pre, p, WINDOWS)
+        print(json.dumps(wf, indent=2, ensure_ascii=False))
+        db.set_kv("walk_forward_default", wf)
+
+    elif mode == "grid2":
+        # 第二轮: RS 动量过滤/排序 × 更长时停 × 更远 T2 (第一轮 18 组全灭的教训: 持仓太短没有边际)
+        p0 = BtParams()
+        pre = _pre(p0)
+        rows = []
+        for rank_by in ("score", "rs"):
+            for min_rs in (None, 0.0, 0.05):
+                for t2 in (2.0, 3.0):
+                    for ts in (3, 5, 7):
+                        p = BtParams(t1_r=1.0, t2_r=t2, time_stop_days=ts,
+                                     min_rs=min_rs, rank_by=rank_by)
+                        wf = walk_forward(pre, p, WINDOWS)
+                        agg = {
+                            "rank": rank_by, "min_rs": min_rs, "t2": t2, "time_stop": ts,
+                            "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                            "gate": wf["gate_passed"],
+                        }
+                        ws = wf["windows"]
+                        for k in ("expectancy_r", "profit_factor", "cash_in_day_pct",
+                                  "green_day_pct_plan", "max_drawdown_pct", "cagr_pct", "trades"):
+                            vals = [w.get(k) for w in ws if w.get(k) is not None]
+                            agg[k] = round(sum(vals) / len(vals), 3) if vals else None
+                        rows.append(agg)
+                        print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_grid2", rows)
+        print("\n=== 最佳 5 组 (按期望R) ===")
+        for r in sorted(rows, key=lambda r: r["expectancy_r"] or -9, reverse=True)[:5]:
+            print(json.dumps(r, ensure_ascii=False))
+
+    elif mode == "grid3":
+        # 第三轮: 超跌反弹均值回归 (1-3 天落袋周期最匹配的形态家族)
+        p0 = BtParams()
+        pre = _pre(p0)
+        rows = []
+        combos = [
+            ("os_only", ("oversold_snapback",)),
+            ("os_pb", ("oversold_snapback", "pullback_ma")),
+            ("all3", ("oversold_snapback", "pullback_ma", "breakout_volume")),
+        ]
+        for name, setups in combos:
+            for t1 in (0.75, 1.0):
+                for t2 in (1.5, 2.0):
+                    for ts in (3, 5):
+                        p = BtParams(t1_r=t1, t2_r=t2, time_stop_days=ts,
+                                     allowed_setups=setups)
+                        wf = walk_forward(pre, p, WINDOWS)
+                        agg = {
+                            "setups": name, "t1": t1, "t2": t2, "time_stop": ts,
+                            "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                            "gate": wf["gate_passed"],
+                        }
+                        ws = wf["windows"]
+                        for k in ("expectancy_r", "profit_factor", "win_rate_pct",
+                                  "cash_in_day_pct", "green_day_pct_plan",
+                                  "max_drawdown_pct", "cagr_pct", "trades"):
+                            vals = [w.get(k) for w in ws if w.get(k) is not None]
+                            agg[k] = round(sum(vals) / len(vals), 3) if vals else None
+                        rows.append(agg)
+                        print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_grid3", rows)
+        print("\n=== 最佳 5 组 (按期望R) ===")
+        for r in sorted(rows, key=lambda r: r["expectancy_r"] or -9, reverse=True)[:5]:
+            print(json.dumps(r, ensure_ascii=False))
+
+    elif mode == "grid":
+        p0 = BtParams()
+        pre = _pre(p0)
+        rows = []
+        for t1 in (0.8, 1.0):
+            for t2 in (1.5, 2.0, 2.5):
+                for ts in (2, 3, 4):
+                    p = BtParams(t1_r=t1, t2_r=t2, time_stop_days=ts)
+                    wf = walk_forward(pre, p, WINDOWS)
+                    agg = {
+                        "t1": t1, "t2": t2, "time_stop": ts,
+                        "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                        "gate": wf["gate_passed"],
+                    }
+                    ws = wf["windows"]
+                    for k in ("expectancy_r", "profit_factor", "green_day_pct_plan",
+                              "green_day_pct_realized_strict", "max_drawdown_pct", "trades"):
+                        vals = [w[k] for w in ws if w[k] is not None]
+                        agg[k] = round(sum(vals) / len(vals), 3) if vals else None
+                    rows.append(agg)
+                    print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_grid", rows)
+        print("\n=== 达标配置 (gate=True) ===")
+        for r in rows:
+            if r["gate"]:
+                print(json.dumps(r, ensure_ascii=False))
+
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()

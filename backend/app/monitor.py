@@ -1,0 +1,272 @@
+"""盘中监控 tick (每 5 分钟) —— 台账对账 + 梯子状态迁移 + 止损自愈 + 熔断评估。
+
+原则 (v1 教训):
+- 券商是真相源: 每个 tick 从券商拉订单/持仓对账, 永不单信本地台账。
+- 自愈: 保护腿缺失 (被手撤/过期/拒单) → 一个 tick 内重挂 + 告警。
+- 熔断只「禁止加风险」, 绝不盲目清仓 (GTC 止损就是退出机制)。
+"""
+
+from __future__ import annotations
+
+import logging
+
+from . import bars, config, executor, ladder, notify, reports, risk, store
+from .broker import BrokerError, get_broker
+
+log = logging.getLogger("swing2.monitor")
+
+_FILLED = ("filled",)
+_DONE = ("filled", "canceled", "expired", "rejected", "done_for_day")
+
+
+def tick() -> dict:
+    """一次完整监控循环。任何一步失败不阻塞其余步骤。"""
+    broker = get_broker()
+    if not broker.configured:
+        return {"skip": "broker 未配置"}
+    day = bars.today_str()
+    out: dict = {"day": day}
+
+    try:
+        out["fills"] = _sync_fills(broker, day)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("sync_fills failed")
+        out["fills_error"] = str(exc)
+
+    try:
+        out["ladder"] = _advance_ladders(broker, day)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("advance_ladders failed")
+        out["ladder_error"] = str(exc)
+
+    try:
+        out["heal"] = _self_heal(broker)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("self_heal failed")
+        out["heal_error"] = str(exc)
+
+    try:
+        out["breaker"] = _eval_breaker(broker, day)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("eval_breaker failed")
+        out["breaker_error"] = str(exc)
+
+    try:
+        _update_marks(broker)
+    except Exception:  # noqa: BLE001
+        log.exception("update_marks failed")
+
+    return out
+
+
+# ---------------------------------------------------------------- fills
+
+def _sync_fills(broker, day: str) -> dict:
+    """同步券商订单状态; 入场成交 → 建台账仓 + 挂初始梯子。"""
+    recent = broker.orders(status="all", limit=200)
+    entry_fills = 0
+    for bo in recent:
+        oid = bo.get("id", "")
+        local = store.order_by_broker_id(oid)
+        if not local:
+            continue
+        st = bo.get("status", "")
+        store.update_order_status(oid, st, _f(bo.get("filled_avg_price")), _f(bo.get("filled_qty")))
+        if st in _FILLED and float(bo.get("filled_qty") or 0) > 0:
+            store.record_trade(
+                position_id=local["position_id"], symbol=bo["symbol"],
+                side=bo["side"], qty=float(bo["filled_qty"]),
+                price=float(bo.get("filled_avg_price") or 0), role=local["role"],
+                broker_order_id=oid, filled_at=(bo.get("filled_at") or "")[:19],
+            )
+
+        # 入场成交且还没建仓 → 建仓 + 初始梯子
+        if local["role"] == "entry" and st in _FILLED and local["plan_id"]:
+            plan = store.get_plan(local["plan_id"])
+            if plan and not store.get_open_position_by_symbol(bo["symbol"]):
+                fill_px = float(bo.get("filled_avg_price") or 0)
+                qty = float(bo.get("filled_qty") or 0)
+                risk_ps = (plan["signal_close"] or fill_px) - (plan["stop_init"] or 0)
+                account_number = ""
+                try:
+                    account_number = broker.account().get("account_number", "")
+                except BrokerError:
+                    pass
+                pos_id = store.create_position(
+                    symbol=bo["symbol"], qty=qty, avg_entry_price=fill_px,
+                    plan_id=plan["id"], stop=fill_px - risk_ps,
+                    target1=fill_px + config.TARGET1_R * risk_ps,
+                    target2=fill_px + config.TARGET2_R * risk_ps,
+                    opened_date=day,
+                    time_stop_date=executor.trading_days_ahead(day, config.TIME_STOP_DAYS),
+                    entry_features=executor.plan_entry_features(plan),
+                    account_number=account_number,
+                )
+                pos = store.get_position(pos_id)
+                ladder.place_initial_ladder(broker, pos)
+                entry_fills += 1
+    return {"entry_fills": entry_fills}
+
+
+# ---------------------------------------------------------------- ladder transitions
+
+def _advance_ladders(broker, day: str) -> dict:
+    """T1 腿成交 → 保本迁移; 仓位在券商侧消失 → 平仓落账。"""
+    promoted = 0
+    closed = 0
+    broker_positions = {p["symbol"]: p for p in broker.positions()}
+
+    for pos in store.open_positions():
+        pos_id = pos["id"]
+        # T1 (ocoA 限价腿) 成交?
+        oco_a = store.order_by_client_id(ladder.coid("ocoA", pos_id))
+        if oco_a and int(pos["mgmt_stage"] or 0) == 0:
+            try:
+                live = broker.get_order(oco_a["broker_order_id"])
+            except BrokerError:
+                live = None
+            if live and live.get("status") in _FILLED:
+                ladder.promote_to_breakeven(broker, pos)
+                promoted += 1
+                pos = store.get_position(pos_id)
+
+        # 券商侧已无该仓 → 全部腿结算, 平仓落账
+        bp = broker_positions.get(pos["symbol"])
+        broker_qty = float(bp.get("qty") or 0) if bp else 0.0
+        if broker_qty <= 0:
+            _finalize_position(pos, day)
+            closed += 1
+        else:
+            store.update_position(pos_id, qty=broker_qty)
+    return {"promoted": promoted, "closed": closed}
+
+
+def _finalize_position(pos: dict, day: str) -> None:
+    """用成交流水结算已消失的持仓: 已实现盈亏 + 结果标签。"""
+    pos_id = pos["id"]
+    sells = [t for t in _trades_for_position(pos_id) if t["side"] == "sell"]
+    if not sells:
+        # 没有卖出流水却没仓位 —— 异常, 保守地按入场价结算并告警
+        log.error("pos %s %s: vanished without sell fills", pos_id, pos["symbol"])
+        notify.alert(f"持仓 {pos['symbol']} 在券商侧消失但无卖出成交, 请人工核对",
+                     subject="swing2 台账异常")
+        store.close_position_row(pos_id, exit_price=pos["avg_entry_price"], realized_pnl=0.0,
+                                 exit_reason="unknown", closed_date=day,
+                                 holding_days=_holding_days(pos, day))
+        return
+    entry = pos["avg_entry_price"] or 0
+    realized = sum((t["price"] - entry) * t["qty"] for t in sells)
+    exit_px = sells[-1]["price"]
+    reason = _exit_reason(pos, sells)
+    store.close_position_row(pos_id, exit_price=exit_px, realized_pnl=round(realized, 2),
+                             exit_reason=reason, closed_date=day,
+                             holding_days=_holding_days(pos, day))
+    log.info("pos %s %s closed: %s realized=$%.2f", pos_id, pos["symbol"], reason, realized)
+
+
+def _exit_reason(pos: dict, sells: list[dict]) -> str:
+    roles = {t["role"] for t in sells}
+    stage = int(pos["mgmt_stage"] or 0)
+    if pos.get("exit_reason") in ("time_stop", "manual"):
+        base = pos["exit_reason"]
+        return f"t1_then_{base}" if stage >= 1 and base == "time_stop" else base
+    if any(r.endswith("_stop") for r in roles):
+        return "t1_then_stop" if stage >= 1 else "stop"
+    if "ocoB" in roles or "ocoB1" in roles:
+        return "target2"
+    if "ocoA" in roles and stage == 0:
+        return "stop"  # A 腿限价没到就没了 → 多半是止损腿
+    return "closed"
+
+
+def _trades_for_position(pos_id: int) -> list[dict]:
+    from . import db
+
+    return [dict(r) for r in db.query(
+        "SELECT * FROM trades WHERE position_id = ? ORDER BY filled_at", (pos_id,))]
+
+
+def _holding_days(pos: dict, day: str) -> int:
+    from . import db
+
+    row = db.query_one(
+        "SELECT COUNT(DISTINCT date) c FROM bars WHERE symbol = 'SPY' AND date >= ? AND date <= ?",
+        (pos.get("opened_date") or day, day))
+    return int(row["c"]) if row and row["c"] else 1
+
+
+# ---------------------------------------------------------------- self heal / breaker / marks
+
+def _self_heal(broker) -> dict:
+    healed = []
+    broker_positions = {p["symbol"]: float(p.get("qty") or 0) for p in broker.positions()}
+    for pos in store.open_positions():
+        qty = broker_positions.get(pos["symbol"], 0.0)
+        if qty >= 1 and ladder.heal_missing_ladder(broker, pos, qty):
+            healed.append(pos["symbol"])
+    if healed:
+        notify.alert(f"止损自愈已重挂: {', '.join(healed)}", subject="swing2 裸仓自愈")
+    return {"healed": healed}
+
+
+def _eval_breaker(broker, day: str) -> str:
+    """日亏损熔断: 软 = 禁新入场; 硬 = 撤未成交入场单 + 告警。不清仓。"""
+    account = broker.account()
+    equity = float(account.get("equity") or 0)
+    last = float(account.get("last_equity") or 0)
+    if last <= 0:
+        return ""
+    change = (equity - last) / last
+    current = risk.breaker_state(day)
+
+    if change <= -config.DAILY_LOSS_HARD_PCT and current != "hard":
+        risk.set_breaker(day, "hard")
+        canceled = 0
+        for o in broker.orders(status="open"):
+            local = store.order_by_broker_id(o.get("id", ""))
+            if local and local["role"] == "entry":
+                broker.cancel_order(o["id"])
+                store.update_order_status(o["id"], "canceled")
+                canceled += 1
+        notify.alert(f"硬熔断: 当日 {change*100:.1f}%, 已撤 {canceled} 张未成交入场单。"
+                     f"存量 GTC 止损保持, 不盲目清仓。", subject="swing2 硬熔断")
+        return "hard"
+    if change <= -config.DAILY_LOSS_SOFT_PCT and not current:
+        risk.set_breaker(day, "soft")
+        notify.alert(f"软熔断: 当日 {change*100:.1f}%, 今日禁止新入场。", subject="swing2 软熔断")
+        return "soft"
+    return current
+
+
+def _update_marks(broker) -> None:
+    """MAE/MFE 标记 (研究用): 用最新价更新每个持仓的最不利/最有利波幅。"""
+    for pos in store.open_positions():
+        px = broker.latest_price(pos["symbol"])
+        entry = pos["avg_entry_price"] or 0
+        if not px or not entry:
+            continue
+        move = (px / entry - 1) * 100
+        mae = min(pos.get("mae") if pos.get("mae") is not None else 0.0, move)
+        mfe = max(pos.get("mfe") if pos.get("mfe") is not None else 0.0, move)
+        store.update_position(pos["id"], mae=round(mae, 2), mfe=round(mfe, 2))
+
+
+def eod_reconcile() -> dict:
+    """16:15 ET: 最终成交同步 + 平仓结算 + daily_pnl + 持仓名日线补录。"""
+    broker = get_broker()
+    if not broker.configured:
+        return {"skip": "broker 未配置"}
+    day = bars.today_str()
+    _sync_fills(broker, day)
+    _advance_ladders(broker, day)
+    summary = reports.write_daily_pnl(day)
+    for pos in store.open_positions():
+        bars.mark_membership(pos["symbol"], day, in_universe=True, held=True)
+    return {"day": day, **summary}
+
+
+def _f(v):
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None

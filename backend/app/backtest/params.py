@@ -1,0 +1,36 @@
+"""回测参数对象。默认值与 .env 的实盘默认一致（config 是实盘, 这里是研究）。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass
+class BtParams:
+    start: str = "2014-01-01"
+    end: str = "2026-07-01"
+    starting_equity: float = 100_000.0
+    risk_pct: float = 0.006
+    max_positions: int = 8
+    max_new_per_day: int = 3
+    max_position_pct: float = 0.15
+    max_sector_positions: int = 2
+    max_gross_exposure: float = 0.80
+    t1_r: float = 1.0
+    t2_r: float = 2.0
+    t1_frac: float = 0.5  # 0 = 不分批, 单目标 t2_r
+    time_stop_days: int = 3
+    stop_mult_pullback: float = 1.5
+    stop_mult_breakout: float = 2.0
+    stop_mult_snapback: float = 2.5  # 均值回归需要更宽止损（回调可以更深）
+    gap_skip_pct: float = 0.02
+    cost_bps: float = 10.0
+    min_price: float = 20.0
+    min_dollar_vol: float = 50e6
+    dist_throttle: int = 5
+    allowed_setups: tuple = ("pullback_ma", "breakout_volume")
+    min_rs: float | None = None  # 只做 63 日 RS ≥ min_rs 的强势股 (None = 不过滤)
+    rank_by: str = "score"  # 'score' = setup 强度 | 'rs' = 相对强度动量 (v1 验证的排序)
+
+    def to_dict(self) -> dict:
+        return {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.__dict__.items()}

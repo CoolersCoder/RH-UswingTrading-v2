@@ -1,0 +1,33 @@
+# 文档索引 (docs/INDEX.md)
+
+> 快速定位: 按「我想知道…」找文档。Agent 上手先读 [../CLAUDE.md](../CLAUDE.md)。
+
+| 我想知道… | 看这里 |
+|---|---|
+| 系统怎么搭的、模块怎么通信 | [architecture.md](architecture.md) |
+| 策略规则、参数、Phase 1 回测结论 | [strategy.md](strategy.md) |
+| 怎么部署/运维/排障/E2E 验收 | [runbook.md](runbook.md) |
+| API 端点清单 | [api.md](api.md) |
+| 为什么这样设计 (三个旧项目的教训) | [decisions.md](decisions.md) |
+
+## 关键文件速查
+
+| 主题 | 文件 |
+|---|---|
+| 环境配置 | `/.env` (真实, gitignored) · `/.env.example` (模板+注释) |
+| 风控闸门 | `backend/app/risk.py` |
+| 梯子状态机 | `backend/app/ladder.py` |
+| 监控/自愈/熔断 | `backend/app/monitor.py` |
+| 回测引擎 | `backend/app/backtest/` (包, 5 个模块) |
+| 调度作业表 | `backend/app/scheduler.py` 模块 docstring |
+| 数据库 schema | `backend/app/db.py` `_SCHEMA` |
+| 前端设计令牌 | `web/tailwind.config.ts` |
+| 回测脚本 | `scripts/run_backtest.py` (quick/gate/grid/grid2/grid3/v1check) |
+
+## 状态速览 (2026-07-03)
+
+- ✅ Phase 0 脚手架 + 数据 (bars 238 万行, 796 标的, 2013→今)
+- ✅ Phase 1 回测闸门 —— **78 组参数无一通过, 详见 strategy.md, 这是诚实记录不是故障**
+- ✅ Phase 2 执行层 + 网页 (39 单测全绿, 双服务联调通过)
+- ⏳ Phase 3 纸面前向测试 —— **等待用户提供专用 Alpaca paper 密钥** (`.env` 填 `APCA_API_KEY/SECRET`)
+- 实盘晋级标准: 见网页 /equity 记分卡或 `GET /api/pnl/scorecard`

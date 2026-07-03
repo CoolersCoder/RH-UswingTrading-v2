@@ -1,0 +1,114 @@
+"use client";
+
+// 持仓: R 进度条 + 梯子阶段 + 手动平仓; 下方为最近平仓记录。
+
+import { useApi } from "@/hooks/useApi";
+import { api, EXIT_REASON_NAMES, fmtPct, fmtUsd, Position } from "@/lib/api";
+import { Badge, Button, Card, Empty, ErrorNote, PageHeader } from "@/components/ui";
+import RProgress from "@/components/RProgress";
+
+export default function PositionsPage() {
+  const open = useApi<{ open: Position[] }>("/api/positions", 30_000);
+  const closed = useApi<{ closed: Position[] }>("/api/positions/closed?limit=50", 60_000);
+
+  return (
+    <>
+      <PageHeader title="持仓" desc="梯子阶段: 全仓 → T1 半仓落袋+保本 → T2/时停" />
+
+      <Card title={`当前持仓 (${open.data?.open.length ?? 0})`} className="mb-4">
+        {open.error && <ErrorNote msg={open.error} />}
+        {open.data && open.data.open.length === 0 && <Empty>空仓中</Empty>}
+        <div className="overflow-x-auto">
+          {open.data && open.data.open.length > 0 && (
+            <table className="w-full min-w-[720px] text-sm">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-faint">
+                  <th className="pb-2 pr-3 font-medium">标的</th>
+                  <th className="pb-2 pr-3 font-medium">阶段</th>
+                  <th className="pb-2 pr-3 text-right font-medium">数量</th>
+                  <th className="pb-2 pr-3 text-right font-medium">成本</th>
+                  <th className="pb-2 pr-3 text-right font-medium">现价</th>
+                  <th className="pb-2 pr-3 text-right font-medium">止损</th>
+                  <th className="pb-2 pr-3 font-medium">R 进度</th>
+                  <th className="pb-2 pr-3 font-medium">时停日</th>
+                  <th className="pb-2 font-medium sr-only">操作</th>
+                </tr>
+              </thead>
+              <tbody className="num">
+                {open.data.open.map((p) => (
+                  <tr key={p.id} className="border-b border-line/50">
+                    <td className="py-3 pr-3 font-semibold">{p.symbol}</td>
+                    <td className="py-3 pr-3">
+                      <Badge tone={p.mgmt_stage >= 1 ? "up" : "primary"}>
+                        {p.mgmt_stage >= 1 ? "T1已落袋" : "全仓"}
+                      </Badge>
+                    </td>
+                    <td className="py-3 pr-3 text-right">{p.qty}</td>
+                    <td className="py-3 pr-3 text-right">{fmtUsd(p.avg_entry_price)}</td>
+                    <td className="py-3 pr-3 text-right">{fmtUsd(p.last_price)}</td>
+                    <td className="py-3 pr-3 text-right text-down">{fmtUsd(p.stop_current)}</td>
+                    <td className="py-3 pr-3"><RProgress rNow={p.r_now} stage={p.mgmt_stage} /></td>
+                    <td className="py-3 pr-3 text-xs text-dim">{p.time_stop_date ?? "—"}</td>
+                    <td className="py-3 text-right">
+                      <Button variant="danger"
+                        onClick={async () => {
+                          if (!window.confirm(`确认市价平仓 ${p.symbol}? 将撤销其全部挂单。`)) return;
+                          await api.post(`/api/positions/${p.id}/close`);
+                          await open.refresh();
+                        }}>
+                        平仓
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
+
+      <Card title="最近平仓">
+        {closed.data && closed.data.closed.length === 0 && <Empty>还没有平仓记录</Empty>}
+        <div className="overflow-x-auto">
+          {closed.data && closed.data.closed.length > 0 && (
+            <table className="w-full min-w-[640px] text-sm">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-faint">
+                  <th className="pb-2 pr-3 font-medium">标的</th>
+                  <th className="pb-2 pr-3 font-medium">平仓日</th>
+                  <th className="pb-2 pr-3 font-medium">退出原因</th>
+                  <th className="pb-2 pr-3 text-right font-medium">持仓天数</th>
+                  <th className="pb-2 pr-3 text-right font-medium">已实现盈亏</th>
+                  <th className="pb-2 text-right font-medium">收益率</th>
+                </tr>
+              </thead>
+              <tbody className="num">
+                {closed.data.closed.map((p) => {
+                  const pnl = p.realized_pnl ?? 0;
+                  return (
+                    <tr key={p.id} className="border-b border-line/50">
+                      <td className="py-2.5 pr-3 font-semibold">{p.symbol}</td>
+                      <td className="py-2.5 pr-3 text-dim">{p.closed_date ?? "—"}</td>
+                      <td className="py-2.5 pr-3">
+                        <Badge tone={pnl >= 0 ? "up" : "down"}>
+                          {EXIT_REASON_NAMES[p.exit_reason ?? ""] ?? p.exit_reason ?? "—"}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 pr-3 text-right">{p.holding_days ?? "—"}</td>
+                      <td className={`py-2.5 pr-3 text-right font-medium ${pnl >= 0 ? "text-up" : "text-down"}`}>
+                        {pnl >= 0 ? "+" : ""}{fmtUsd(pnl)}
+                      </td>
+                      <td className={`py-2.5 text-right ${(p.return_pct ?? 0) >= 0 ? "text-up" : "text-down"}`}>
+                        {fmtPct(p.return_pct)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
+    </>
+  );
+}
