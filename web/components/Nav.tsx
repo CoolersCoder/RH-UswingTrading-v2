@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, BookOpen, CalendarDays, FlaskConical, LayoutDashboard,
-  LineChart, NotebookPen, ShieldAlert,
+  LineChart, NotebookPen, ShieldAlert, Sparkles,
 } from "lucide-react";
 
 const groups: { title: string; items: { href: string; label: string; icon: typeof LayoutDashboard }[] }[] = [
@@ -15,6 +15,7 @@ const groups: { title: string; items: { href: string; label: string; icon: typeo
   { title: "复盘", items: [
     { href: "/calendar", label: "绿日日历", icon: CalendarDays },
     { href: "/equity", label: "权益曲线", icon: LineChart },
+    { href: "/coach", label: "AI 教练", icon: Sparkles },
     { href: "/journal", label: "日志", icon: NotebookPen },
   ]},
   { title: "系统", items: [

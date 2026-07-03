@@ -66,6 +66,7 @@ def job_premarket() -> dict:
                              screened_rank=cands.index(c) + 1)
     ai.morning_brief({"state": snap.state, "note": snap.note},
                      [{"symbol": c.symbol, "setup": c.setup, "score": c.score} for c in cands])
+    ai.event_radar([p["symbol"] for p in held])  # 事件雷达: 持仓的已知二元事件
     log.info("premarket %s: regime=%s cands=%d plans=%s captured=%s",
              day, snap.state, len(cands), ids, cap.get("captured"))
     return {"day": day, "regime": snap.state, "candidates": len(cands), "plan_ids": ids}
@@ -124,6 +125,14 @@ def job_backup() -> dict:
     return {"backup": str(dest), "kept": min(len(backups), 14)}
 
 
+def job_weekly_review() -> dict:
+    """周日 19:00: AI 周度复盘教练 (数据维护作业之后跑, 台账已是最终态)。"""
+    from . import coach
+
+    text = coach.weekly_review()
+    return {"generated": text is not None}
+
+
 def job_weekly() -> dict:
     """周日: 全量增量刷新 + 宇宙/行业更新 + 日志轮转 (备份已由每日作业负责)。"""
     syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
@@ -180,6 +189,8 @@ def start() -> None:
                 id="backup", misfire_grace_time=7200)
     sch.add_job(job_weekly, CronTrigger(day_of_week="sun", hour=18, minute=0, timezone=_TZ),
                 id="weekly", misfire_grace_time=7200)
+    sch.add_job(job_weekly_review, CronTrigger(day_of_week="sun", hour=19, minute=0, timezone=_TZ),
+                id="weekly_review", misfire_grace_time=7200)
     sch.start()
     _scheduler = sch
     log.info("scheduler started (%s), jobs: %s", _TZ, [j.id for j in sch.get_jobs()])

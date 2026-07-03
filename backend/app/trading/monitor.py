@@ -56,6 +56,12 @@ def tick() -> dict:
         out["breaker_error"] = str(exc)
 
     try:
+        out["sentinel"] = _move_sentinel(broker, day)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("move_sentinel failed")
+        out["sentinel_error"] = str(exc)
+
+    try:
         out["time_stop_backstop"] = _time_stop_backstop(broker, day)
     except Exception as exc:  # noqa: BLE001
         log.exception("time_stop_backstop failed")
@@ -67,6 +73,54 @@ def tick() -> dict:
         log.exception("update_marks failed")
 
     return out
+
+
+def _move_sentinel(broker, day: str) -> dict:
+    """异动哨兵: 持仓单日波动超 SENTINEL_MOVE_ATR×ATR → AI 搜新闻解释 + 告警。
+
+    只解释不动仓 (止损单就是保护); 每仓每日最多报一次; 每 tick 最多解释 2 个
+    (LLM 调用有延迟, 不能拖垮监控循环)。"""
+    from ..services import ai as ai_mod
+
+    threshold = config.SENTINEL_MOVE_ATR
+    if threshold <= 0 or not config.OPENROUTER_API_KEY:
+        return {"alerted": []}
+    alerted = []
+    budget = 2  # 每 tick 上限
+    for pos in store.open_positions():
+        if budget <= 0:
+            break
+        sym = pos["symbol"]
+        kv_key = f"sentinel-{day}-{sym}"
+        if db.get_kv(kv_key):
+            continue
+        px = broker.latest_price(sym)
+        df_sym = bars.read_df(sym).tail(1)
+        if not px or len(df_sym) == 0:
+            continue
+        prev_close = float(df_sym["close"].iloc[-1])
+        plan = store.get_plan(pos["plan_id"]) if pos["plan_id"] else None
+        atr = None
+        if plan:
+            import json as _json
+
+            try:
+                atr = (_json.loads(plan.get("features_json") or "{}")).get("atr14")
+            except _json.JSONDecodeError:
+                atr = None
+        if not atr or prev_close <= 0:
+            continue
+        move = px - prev_close
+        if abs(move) < threshold * float(atr):
+            continue
+        move_pct = (px / prev_close - 1) * 100
+        db.set_kv(kv_key, {"move_pct": round(move_pct, 2), "ts": day})
+        text = ai_mod.explain_move(sym, move_pct, px, pos.get("stop_current"))
+        headline = text or f"{sym} 今日 {move_pct:+.1f}% (超 {threshold}×ATR), 未获取到解读。"
+        notify.alert(headline, subject=f"swing2 持仓异动: {sym} {move_pct:+.1f}%")
+        alerted.append(sym)
+        budget -= 1
+    return {"alerted": alerted}
 
 
 def _time_stop_backstop(broker, day: str) -> dict:

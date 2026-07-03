@@ -20,8 +20,12 @@ class JournalEntry(BaseModel):
 
 
 @router.get("/journal")
-def list_journal(limit: int = 100) -> dict:
-    rows = db.query("SELECT * FROM journal_entries ORDER BY id DESC LIMIT ?", (limit,))
+def list_journal(limit: int = 100, kind: str = "") -> dict:
+    if kind:
+        rows = db.query("SELECT * FROM journal_entries WHERE kind = ? ORDER BY id DESC LIMIT ?",
+                        (kind, limit))
+    else:
+        rows = db.query("SELECT * FROM journal_entries ORDER BY id DESC LIMIT ?", (limit,))
     return {"entries": [dict(r) for r in rows]}
 
 

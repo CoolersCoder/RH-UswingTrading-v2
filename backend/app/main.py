@@ -118,7 +118,7 @@ def healthz() -> dict:
     }
 
 
-from .routers import admin, backtest, journal, orders, plan, positions, reports, risk  # noqa: E402
+from .routers import admin, ai, backtest, journal, orders, plan, positions, reports, risk  # noqa: E402
 
 _PROTECTED = dict(dependencies=[Depends(require_token)])
 app.include_router(plan.router, prefix="/api", **_PROTECTED)
@@ -129,3 +129,4 @@ app.include_router(reports.router, prefix="/api", **_PROTECTED)
 app.include_router(backtest.router, prefix="/api", **_PROTECTED)
 app.include_router(journal.router, prefix="/api", **_PROTECTED)
 app.include_router(admin.router, prefix="/api", **_PROTECTED)
+app.include_router(ai.router, prefix="/api", **_PROTECTED)

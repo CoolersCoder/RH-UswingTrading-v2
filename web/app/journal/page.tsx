@@ -20,6 +20,9 @@ const KIND: Record<string, { label: string; tone: "primary" | "up" | "neutral" |
   ai_postmortem: { label: "AI 复盘", tone: "up" },
   human: { label: "笔记", tone: "neutral" },
   intervention: { label: "人工干预", tone: "warn" },
+  ai_sentinel: { label: "异动哨兵", tone: "warn" },
+  ai_radar: { label: "事件雷达", tone: "primary" },
+  ai_weekly: { label: "周度复盘", tone: "up" },
 };
 
 export default function JournalPage() {
