@@ -38,6 +38,15 @@ export default function CalendarPage() {
     };
   }, [daily]);
 
+  const monthStats = useMemo(() => {
+    const key = monthKey(month);
+    const rows = daily.filter((d) => d.day.startsWith(key));
+    const green = rows.filter((d) => (d.realized_pnl ?? 0) > 0).length;
+    const red = rows.filter((d) => (d.realized_pnl ?? 0) < 0).length;
+    const net = rows.reduce((s, d) => s + (d.realized_pnl ?? 0), 0);
+    return { green, red, net, days: rows.length };
+  }, [daily, month]);
+
   const cells = useMemo(() => {
     const y = month.getFullYear(), m = month.getMonth();
     const first = new Date(y, m, 1);
@@ -64,7 +73,20 @@ export default function CalendarPage() {
       </div>
 
       <Card
-        title={`${month.getFullYear()} 年 ${month.getMonth() + 1} 月`}
+        title={
+          <span className="flex flex-wrap items-center gap-2.5">
+            {`${month.getFullYear()} 年 ${month.getMonth() + 1} 月`}
+            {monthStats.days > 0 && (
+              <span className="num text-xs font-normal text-dim">
+                绿 <span className="text-up">{monthStats.green}</span> · 红{" "}
+                <span className="text-down">{monthStats.red}</span> · 净额{" "}
+                <span className={monthStats.net >= 0 ? "text-up" : "text-down"}>
+                  {monthStats.net >= 0 ? "+" : "−"}${fmtUsd(Math.abs(monthStats.net), 0)}
+                </span>
+              </span>
+            )}
+          </span>
+        }
         action={
           <div className="flex gap-1">
             <button aria-label="上一月" className="focus-ring cursor-pointer rounded-md p-1.5 text-dim hover:bg-raised hover:text-ink"
@@ -101,7 +123,9 @@ export default function CalendarPage() {
                 className={`num rounded-md border px-1 py-2 text-xs ${cls}`}>
                 <div className="font-medium">{c.date}</div>
                 {rec && <div className="mt-0.5 truncate text-[10px]">{pnl! >= 0 ? "+" : ""}{fmtUsd(pnl, 0)}</div>}
-                {rec?.breaker_state && <div className="text-[9px] text-warn">⛔ 熔断</div>}
+                {rec?.breaker_state && (
+                  <div className="mt-0.5 rounded bg-warn/20 text-[9px] font-medium text-warn">熔断</div>
+                )}
               </div>
             );
           })}

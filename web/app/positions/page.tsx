@@ -4,7 +4,7 @@
 
 import { useApi } from "@/hooks/useApi";
 import { api, EXIT_REASON_NAMES, fmtPct, fmtUsd, Position } from "@/lib/api";
-import { Badge, Button, Card, Empty, ErrorNote, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorNote, PageHeader, PnLValue, Skeleton } from "@/components/ui";
 import RProgress from "@/components/RProgress";
 import Term from "@/components/Term";
 
@@ -45,6 +45,7 @@ export default function PositionsPage() {
       )}
 
       <Card title={`当前持仓 (${open.data?.open.length ?? 0})`} className="mb-4">
+        {open.loading && <Skeleton rows={3} />}
         {open.error && <ErrorNote msg={open.error} />}
         {open.data && open.data.open.length === 0 && <Empty>空仓中</Empty>}
         <div className="overflow-x-auto">
@@ -57,6 +58,7 @@ export default function PositionsPage() {
                   <th className="pb-2 pr-3 text-right font-medium">数量</th>
                   <th className="pb-2 pr-3 text-right font-medium">成本</th>
                   <th className="pb-2 pr-3 text-right font-medium">现价</th>
+                  <th className="pb-2 pr-3 text-right font-medium">浮动盈亏</th>
                   <th className="pb-2 pr-3 text-right font-medium">止损</th>
                   <th className="pb-2 pr-3 font-medium"><Term k="R">R 进度</Term></th>
                   <th className="pb-2 pr-3 font-medium">时停日</th>
@@ -64,9 +66,14 @@ export default function PositionsPage() {
                 </tr>
               </thead>
               <tbody className="num">
-                {open.data.open.map((p) => (
-                  <tr key={p.id} className="border-b border-line/50">
-                    <td className="py-3 pr-3 font-semibold">{p.symbol}</td>
+                {open.data.open.map((p) => {
+                  const upnl = p.last_price != null && p.avg_entry_price != null
+                    ? (p.last_price - p.avg_entry_price) * p.qty : null;
+                  const upnlPct = upnl != null && p.avg_entry_price
+                    ? ((p.last_price! / p.avg_entry_price) - 1) * 100 : null;
+                  return (
+                  <tr key={p.id} className="border-b border-line/50 transition-colors duration-150 hover:bg-raised/40">
+                    <td className="py-3 pr-3 text-[15px] font-semibold">{p.symbol}</td>
                     <td className="py-3 pr-3">
                       <Badge tone={p.mgmt_stage >= 1 ? "up" : "primary"}>
                         {p.mgmt_stage >= 1 ? "T1已落袋" : "全仓"}
@@ -75,6 +82,7 @@ export default function PositionsPage() {
                     <td className="py-3 pr-3 text-right">{p.qty}</td>
                     <td className="py-3 pr-3 text-right">{fmtUsd(p.avg_entry_price)}</td>
                     <td className="py-3 pr-3 text-right">{fmtUsd(p.last_price)}</td>
+                    <td className="py-3 pr-3 text-right"><PnLValue value={upnl} pct={upnlPct} /></td>
                     <td className="py-3 pr-3 text-right text-down">{fmtUsd(p.stop_current)}</td>
                     <td className="py-3 pr-3"><RProgress rNow={p.r_now} stage={p.mgmt_stage} /></td>
                     <td className="py-3 pr-3 text-xs text-dim">{p.time_stop_date ?? "—"}</td>
@@ -89,7 +97,8 @@ export default function PositionsPage() {
                       </Button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

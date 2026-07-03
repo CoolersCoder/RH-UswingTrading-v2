@@ -102,6 +102,31 @@ export function ErrorNote({ msg }: { msg: string }) {
   );
 }
 
+export function Skeleton({ rows = 3, className = "" }: { rows?: number; className?: string }) {
+  return (
+    <div aria-hidden className={`animate-pulse space-y-3 ${className}`}>
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="h-4 rounded bg-raised" style={{ width: `${90 - i * 12}%` }} />
+      ))}
+    </div>
+  );
+}
+
+/** 盈亏数值: 颜色 + ▲▼ 三角双通道表达 (色盲也能读)。 */
+export function PnLValue({ value, pct, digits = 2, className = "" }: {
+  value: number | null | undefined; pct?: number | null; digits?: number; className?: string;
+}) {
+  if (value == null) return <span className={`num text-faint ${className}`}>—</span>;
+  const up = value >= 0;
+  return (
+    <span className={`num font-medium ${up ? "text-up" : "text-down"} ${className}`}>
+      <span aria-hidden className="mr-0.5 text-[0.8em]">{up ? "▲" : "▼"}</span>
+      {up ? "+" : "−"}${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}
+      {pct != null && <span className="ml-1 text-[0.85em] opacity-80">({up ? "+" : ""}{pct.toFixed(2)}%)</span>}
+    </span>
+  );
+}
+
 export function PageHeader({ title, desc, action }: {
   title: string; desc?: string; action?: ReactNode;
 }) {

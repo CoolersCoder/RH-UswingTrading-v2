@@ -4,7 +4,7 @@
 
 import { useApi } from "@/hooks/useApi";
 import { fmtUsd } from "@/lib/api";
-import { Badge, Card, Empty, ErrorNote, PageHeader } from "@/components/ui";
+import { Badge, Card, Empty, ErrorNote, PageHeader, Skeleton } from "@/components/ui";
 import LineChart from "@/components/LineChart";
 
 interface Criterion { value: number | null; target: number; pass: boolean }
@@ -28,6 +28,7 @@ export default function EquityPage() {
       <PageHeader title="权益曲线" desc="纸面账户逐日权益 (EOD 记录)" />
 
       <Card className="mb-4">
+        {curve.loading && <Skeleton rows={5} />}
         {curve.error && <ErrorNote msg={curve.error} />}
         {curve.data && curve.data.curve.length === 0 && (
           <Empty>还没有权益记录 —— 每个交易日 16:15 EOD 对账后写入。</Empty>
