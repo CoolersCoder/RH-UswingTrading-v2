@@ -114,17 +114,29 @@ def execute_plan(plan: dict, day: str) -> dict:
     except BrokerError as exc:
         return _skip(f"券商不可达: {exc}", status="blocked")
 
+    # 市值上限预裁剪 —— 与回测同口径 (portfolio.run_portfolio 入场行:
+    # min(风险股数, 权重上限, 敞口余量)): 止损贴近的候选降仓继续买,
+    # 不留给风控闸整单拒绝。风控闸仍是最终防线, 这里只是先对齐口径。
+    equity = float(account.get("equity") or 0)
+    gross = sum(abs(float(p.get("market_value") or 0)) for p in positions)
+    caps = [c for c in (
+        equity * config.MAX_POSITION_PCT if config.MAX_POSITION_PCT > 0 else None,
+        config.MAX_ORDER_NOTIONAL if config.MAX_ORDER_NOTIONAL > 0 else None,
+        equity * config.MAX_GROSS_EXPOSURE_PCT - gross if config.MAX_GROSS_EXPOSURE_PCT > 0 else None,
+    ) if c is not None]
+
     try:
         pp = sizing.compute_position(
-            account_size=float(account.get("equity") or 0),
+            account_size=equity,
             entry=price, stop=stop_at_entry,
             risk_pct=config.RISK_PER_TRADE_PCT,
             buying_power=float(account.get("buying_power") or 0),
+            max_position_value=min(caps) if caps else None,
         )
     except ValueError as exc:
         return _skip(f"仓位计算失败: {exc}")
     if pp.shares < 1:
-        return _skip("可开股数 < 1")
+        return _skip("可开股数 < 1 (风险预算或市值上限不足)")
 
     # 3) 风控闸门
     try:

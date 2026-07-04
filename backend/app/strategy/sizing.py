@@ -27,12 +27,16 @@ def compute_position(
     risk_pct: float = 0.006,
     reward_risk: float = 2.0,
     buying_power: float | None = None,
+    max_position_value: float | None = None,
 ) -> PositionPlan:
     """按固定百分比风险计算建仓股数。
 
     规则: 股数 = (账户 × risk_pct) / (entry - stop)，向下取整。
     buying_power 给定时再加一道上限（shares ≤ buying_power // entry），
     防止止损贴太近时市值远超账户、下单被券商 403 拒。
+    max_position_value 给定时按市值上限裁剪股数 —— 与回测 portfolio 同口径
+    (min(风险股数, 权重上限, 敞口余量)): 止损贴得近的候选降低仓位继续买,
+    而不是留给风控闸整单拒绝。≤0 表示已无余量, 股数归零。
     """
     if account_size <= 0 or entry <= 0:
         raise ValueError("account_size 与 entry 必须为正")
@@ -46,6 +50,8 @@ def compute_position(
     shares = int(max_risk_dollars // risk_per_share)
     if buying_power is not None and buying_power > 0:
         shares = min(shares, int(buying_power // entry))
+    if max_position_value is not None:
+        shares = min(shares, max(0, int(max_position_value // entry)))
 
     total_risk = shares * risk_per_share
     position_value = shares * entry
