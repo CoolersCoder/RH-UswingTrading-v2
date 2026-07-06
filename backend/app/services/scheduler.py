@@ -101,6 +101,19 @@ def job_premarket() -> dict:
     ai.event_radar([p["symbol"] for p in held])  # 事件雷达: 持仓的已知二元事件
     log.info("premarket %s: regime=%s cands=%d plans=%s captured=%s",
              day, snap.state, len(cands), ids, cap.get("captured"))
+
+    # 强势龙头「影子轨道」: 只记录不下单, 与主策略同期前向对比 (strategy/leaders.py)。
+    # 严格隔离: 失败绝不影响真实盘前作业。
+    try:
+        from ..strategy import leaders
+        lead_cands = leaders.scan_leaders(snap=snap)
+        logged = leaders.write_shadow_plans(lead_cands, day)
+        evaluated = leaders.evaluate_pending()
+        log.info("shadow-leaders %s: candidates=%d logged=%d evaluated=%d",
+                 day, len(lead_cands), logged, evaluated)
+    except Exception:
+        log.exception("shadow-leaders 影子轨道异常 (已隔离, 不影响主作业)")
+
     return {"day": day, "regime": snap.state, "candidates": len(cands), "plan_ids": ids}
 
 

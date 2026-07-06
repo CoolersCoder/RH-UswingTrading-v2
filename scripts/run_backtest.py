@@ -101,6 +101,41 @@ def main() -> None:
             print(json.dumps(agg, ensure_ascii=False))
         db.set_kv("walk_forward_theories", rows)
 
+    elif mode == "leaders":
+        # 「强势龙头突破」同口径检验 (移植 RH-UswingTrader 的 rs_leader/trend_template/近52周高)
+        # 基线 = 实盘现行 (all3/T1=0.75/T2=2/ts=5), 成本 3bps 现实口径, sector top3
+        p0 = BtParams()
+        pre = _pre(p0)
+        ALL3 = ("oversold_snapback", "pullback_ma", "breakout_volume")
+        BASE = dict(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0, sector_top_k=3)
+        experiments = [
+            ("L0 基线(实盘现行 all3)", {"allowed_setups": ALL3}),
+            ("L1 +RS领先龙头", {"allowed_setups": ALL3 + ("rs_leader",)}),
+            ("L2 +Minervini趋势模板", {"allowed_setups": ALL3 + ("trend_template",)}),
+            ("L3 +近52周高5% (E2排队中)", {"allowed_setups": ALL3 + ("near_52w_high5",)}),
+            ("L4 all3+全部龙头叠加",
+             {"allowed_setups": ALL3 + ("rs_leader", "trend_template", "near_52w_high5")}),
+            ("L5 纯龙头突破(无低吸/超跌)",
+             {"allowed_setups": ("breakout_volume", "rs_leader", "trend_template", "near_52w_high5")}),
+            ("L6 纯龙头+RS排序", {"allowed_setups": (
+                "breakout_volume", "rs_leader", "trend_template", "near_52w_high5"),
+                "rank_by": "rs"}),
+        ]
+        rows = []
+        for name, over in experiments:
+            p = BtParams(**{**BASE, **over})
+            wf = walk_forward(pre, p, WINDOWS)
+            agg = {"exp": name, "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                   "gate": wf["gate_passed"]}
+            ws = wf["windows"]
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct", "cash_in_day_pct", "trades"):
+                vals = [w.get(key) for w in ws if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_leaders", rows)
+
     elif mode == "sector":
         # 用户假设检验: 「热点/行业趋势缩小选股范围」的可回测版本 = 行业动量 top-K 过滤
         # 基线 = 现行配置 (all3/T1=0.75/T2=2/ts=5), 成本 3bps (现实口径)

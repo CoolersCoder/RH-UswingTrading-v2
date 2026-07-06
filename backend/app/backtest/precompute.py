@@ -55,6 +55,8 @@ class Precomputed:
             "volume_shock2x": {}, "volume_shock3x": {},     # Gervais 2001 高量溢价
             "near_52w_high5": {}, "near_52w_high10": {},    # George-Hwang 2004 锚定
             "gap_drift5": {}, "gap_drift7": {},             # PEAD 代理 (Bernard-Thomas)
+            # 强势龙头形态 (移植自 RH-UswingTrader, 同口径检验「强势龙头突破」)
+            "rs_leader": {}, "trend_template": {},
         }
 
         for sym, df in all_bars.items():
@@ -121,6 +123,28 @@ class Precomputed:
             stock_ret63 = close_s / close_s.shift(63) - 1.0
             rs63 = stock_ret63.reindex(self.calendar) - spy_ret63
 
+            # ---- 强势龙头形态 (RH-UswingTrader 规则的向量化) ----
+            # rs63 此处按 self.calendar 对齐, 与 rs_s 一致; 用 stock 自身日历版做形态掩码。
+            rs63_own = stock_ret63 - spy_ret63.reindex(close_s.index)
+            # ⑥ RS 领先龙头: 63 日超额 ≥10% + 上升趋势 (valid 已含 uptrend&liquid&atr)
+            rsl = valid & (rs63_own >= 0.10)
+            rsl_score = (50 + rs63_own.mul(100).clip(upper=50)).clip(0, 100)
+            # ⑦ Minervini 趋势模板: 7 条满足 ≥6 (用 liquid&atr 作硬门, 趋势项计入打分)
+            low_52w_s = close_s.rolling(252, min_periods=60).min()
+            ma200_slope_up = ma200 > ma200.shift(21)
+            tt_checks = (
+                (close_s > ma50).astype(int)
+                + (close_s > ma200).astype(int)
+                + (ma50 > ma200).astype(int)
+                + ma200_slope_up.astype(int)
+                + ((close_s / low_52w_s - 1) > 0.30).astype(int)
+                + ((1 - close_s / high_52w) < 0.25).astype(int)
+                + (rs63_own > 0).astype(int)
+            )
+            tt_gate = liquid & atr_ok
+            tt = tt_gate & (tt_checks >= 6)
+            tt_score = (tt_checks / 7 * 100).clip(0, 100)
+
             self.symbols.append(sym)
             self.open[sym] = _re(df["open"])
             self.high[sym] = _re(df["high"])
@@ -137,6 +161,8 @@ class Precomputed:
             self.signals["near_52w_high10"][sym] = (_re(n52_10.astype(float)), _re(n52_score))
             self.signals["gap_drift5"][sym] = (_re(gd5.astype(float)), _re(gd_score))
             self.signals["gap_drift7"][sym] = (_re(gd7.astype(float)), _re(gd_score))
+            self.signals["rs_leader"][sym] = (_re(rsl.astype(float)), _re(rsl_score))
+            self.signals["trend_template"][sym] = (_re(tt.astype(float)), _re(tt_score))
             self.onm21[sym] = _re(onm)
             # ④ 市场宽度: 站上 200 日线的标的占比
             above = _re((close_s > ma200).astype(float))

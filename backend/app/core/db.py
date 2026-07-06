@@ -163,6 +163,27 @@ _SCHEMA = {
             trades_json     TEXT,
             git_hash        TEXT
         )""",
+    "shadow_plans": """
+        CREATE TABLE IF NOT EXISTS shadow_plans (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            trade_date      TEXT    NOT NULL,
+            symbol          TEXT    NOT NULL,
+            setup           TEXT    NOT NULL,
+            signal_close    REAL,
+            stop_init       REAL,
+            target1         REAL,
+            target2         REAL,
+            score           REAL,
+            sector          TEXT,
+            regime          TEXT,
+            features_json   TEXT,
+            outcome         TEXT,
+            r_multiple      REAL,
+            exit_reason     TEXT,
+            holding_days    INTEGER,
+            evaluated_at    REAL,
+            created_at      REAL    NOT NULL DEFAULT 0
+        )""",
     "kv": """
         CREATE TABLE IF NOT EXISTS kv (
             key             TEXT    PRIMARY KEY,
@@ -174,6 +195,8 @@ _SCHEMA = {
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_bars_date ON bars(date)",
     "CREATE INDEX IF NOT EXISTS idx_plans_date ON plans(trade_date)",
+    "CREATE INDEX IF NOT EXISTS idx_shadow_date ON shadow_plans(trade_date)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_shadow_uniq ON shadow_plans(trade_date, symbol, setup)",
     "CREATE INDEX IF NOT EXISTS idx_positions_status ON positions(status)",
     "CREATE INDEX IF NOT EXISTS idx_orders_position ON orders(position_id)",
     "CREATE INDEX IF NOT EXISTS idx_trades_position ON trades(position_id)",

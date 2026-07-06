@@ -39,6 +39,7 @@ class SymbolContext:
     last_vol: float
     rs_rating_63d: float | None  # 相对 SPY 的 63 日超额收益
     bars: int
+    ma200_slope_pct: float | None = None  # 200MA 相对 ~21 交易日前的变化% (龙头形态用)
 
 
 @dataclass
@@ -69,6 +70,14 @@ def build_context(
         return None
     close = df["close"]
     vol = df["volume"]
+
+    ma200_series = sma(close, 200)
+    ma200_slope = None
+    if len(ma200_series.dropna()) > 21:
+        now = _safe(ma200_series.iloc[-1])
+        prev = _safe(ma200_series.iloc[-22])
+        if now is not None and prev:
+            ma200_slope = float((now - prev) / prev * 100.0)
 
     window_52 = close.tail(_WEEK_52)
     prior_high_20 = (
@@ -102,6 +111,7 @@ def build_context(
         last_vol=float(vol.iloc[-1]),
         rs_rating_63d=rs_rating,
         bars=len(df),
+        ma200_slope_pct=ma200_slope,
     )
 
 
@@ -222,11 +232,96 @@ def setup_oversold_snapback(ctx: SymbolContext, stop_mult: float = 2.5) -> Setup
     )
 
 
+# ---------------- 强势龙头形态 (移植自 RH-UswingTrader) ----------------
+# 注意: 这三套只用于「影子轨道」前向观测 (docs/strategy.md#强势龙头影子检验),
+# 刻意不进主 SETUPS —— 实盘交易永不触发, 避免污染 Phase 2 记分卡。
+
+
+def setup_trend_template(ctx: SymbolContext, stop_mult: float = 2.0) -> SetupResult:
+    """Minervini 趋势模板: 7 条强势结构满足 ≥6 视为成立, 满足越多分越高。"""
+    checks: list[tuple[str, bool]] = [
+        ("价>50MA", ctx.ma50 is not None and ctx.close > ctx.ma50),
+        ("价>200MA", ctx.ma200 is not None and ctx.close > ctx.ma200),
+        ("50MA>200MA", ctx.ma50 is not None and ctx.ma200 is not None and ctx.ma50 > ctx.ma200),
+        ("200MA上行", ctx.ma200_slope_pct is not None and ctx.ma200_slope_pct > 0),
+        ("距52周低>30%", ctx.low_52w > 0 and (ctx.close / ctx.low_52w - 1) > 0.30),
+        ("距52周高<25%", ctx.high_52w > 0 and (1 - ctx.close / ctx.high_52w) < 0.25),
+        ("RS跑赢大盘", ctx.rs_rating_63d is not None and ctx.rs_rating_63d > 0),
+    ]
+    passed = [n for n, ok in checks if ok]
+    n = len(passed)
+    matched = n >= 6
+    return SetupResult(
+        key="trend_template",
+        name="趋势模板",
+        matched=matched,
+        score=round(n / len(checks) * 100, 1),
+        reasons=[f"满足 {n}/{len(checks)} 条: " + "、".join(passed)],
+        levels={"ma50": ctx.ma50, "ma200": ctx.ma200, "stop": _atr_stop(ctx, stop_mult)},
+    )
+
+
+def setup_rs_leader(ctx: SymbolContext, stop_mult: float = 2.0) -> SetupResult:
+    """RS 领先: 63 日相对 SPY 超额 ≥10% 且处上升趋势 (价>50MA>200MA)。"""
+    matched = False
+    reasons: list[str] = []
+    score = 0.0
+    if ctx.rs_rating_63d is not None:
+        out_pct = ctx.rs_rating_63d * 100
+        if out_pct >= 10.0 and _uptrend(ctx):
+            matched = True
+            score = float(min(100, 50 + min(out_pct, 50)))
+            reasons.append(f"近 3 月跑赢 SPY {out_pct:.1f}%, 趋势向上 — 强势龙头")
+        else:
+            reasons.append(f"相对 SPY 超额 {out_pct:.1f}%" + ("" if _uptrend(ctx) else ", 趋势未确认"))
+    else:
+        reasons.append("缺基准数据, 无法评级")
+    return SetupResult(
+        key="rs_leader",
+        name="RS领先",
+        matched=matched,
+        score=round(score, 1),
+        reasons=reasons,
+        levels={"stop": _atr_stop(ctx, stop_mult)},
+    )
+
+
+def setup_near_52w_high(ctx: SymbolContext, stop_mult: float = 2.0) -> SetupResult:
+    """临近 52 周新高: 距高点 ≤5% 且处上升趋势 (George-Hwang 锚定效应)。"""
+    matched = False
+    reasons: list[str] = []
+    score = 0.0
+    pct = None
+    if ctx.high_52w > 0:
+        pct = (1 - ctx.close / ctx.high_52w) * 100
+        if pct <= 5.0 and _uptrend(ctx):
+            matched = True
+            score = float(min(100, (5.0 - pct) / 5.0 * 100))
+            reasons.append(f"距 52 周高点仅 {pct:.1f}%, 且 价>50MA>200MA")
+        else:
+            reasons.append(f"距 52 周高点 {pct:.1f}%" + ("" if _uptrend(ctx) else ", 趋势未确认"))
+    return SetupResult(
+        key="near_52w_high",
+        name="临近52周高",
+        matched=matched,
+        score=round(score, 1),
+        reasons=reasons,
+        levels={"high_52w": round(ctx.high_52w, 2), "stop": _atr_stop(ctx, stop_mult)},
+    )
+
+
 # setup 注册表（key -> (名称, 函数)）
 SETUPS = {
     "pullback_ma": ("回踩均线", setup_pullback_to_ma),
     "breakout_volume": ("放量突破", setup_breakout_volume),
     "oversold_snapback": ("超跌反弹", setup_oversold_snapback),
+}
+
+# 强势龙头形态注册表 (仅影子轨道使用, 严禁并入 SETUPS)
+LEADER_SETUPS = {
+    "rs_leader": ("RS领先", setup_rs_leader),
+    "trend_template": ("趋势模板", setup_trend_template),
+    "near_52w_high": ("临近52周高", setup_near_52w_high),
 }
 
 
