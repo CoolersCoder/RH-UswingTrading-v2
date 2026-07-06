@@ -65,6 +65,11 @@ v2 站在三个旧项目的尸体和肩膀上。每条决策都有出处。
 
 ## 已知债务 / 未来工作
 
+- 自愈重挂是「保护优先」不是「结构复原」: heal 给裸露股数挂 T2 目标 + 当前
+  止损的 OCO, 不重建 T1 腿 (被愈仓位失去分批止盈, 两半都在 T2/止损/时停退出)。
+  简单可靠 vs 结构精确的取舍 —— 自愈本来就只在异常态触发。2026-07-06 首日
+  混沌测试实录: 该测试同时抓出 OCO 双计 bug (见 test_ladder_heal.py)。
+
 - [x] ~~launchd 常驻部署~~ → scripts/install_launchd.sh (2026-07-03, 含 FD 8192 + KeepAlive 实测)
 - [x] ~~yfinance 单点依赖~~ → backend/app/providers/ 降级链 (2026-07-03):
       yfinance(限流防御:重试+退避+熔断) → databento EQUS.SUMMARY(全市场真实量,

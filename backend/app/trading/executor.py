@@ -259,7 +259,13 @@ def log_intervention(action: str, *, symbol: str = "", position_id: int | None =
 
 
 def trading_days_ahead(start_day: str, n: int) -> str:
-    """从 start_day (含) 起第 n 个交易日的日期 —— 用 SPY 日历推算, 不足时按自然日兜底。"""
+    """从 start_day (含) 起第 n 个交易日的日期。
+
+    历史部分用库内 SPY 日线; 未来日期 bars 里必然没有 —— 2026-07-06 发现
+    入场时算时停日期永远落到自然日兜底, 5 个交易日被拉成 8 个自然日,
+    与回测口径 (第 ts 个交易日平仓) 分叉 —— 未来部分改用券商官方日历。
+    两者都拿不到时按自然日 +n+3 兜底。
+    """
     rows = db.query(
         "SELECT DISTINCT date FROM bars WHERE symbol = 'SPY' AND date >= ? ORDER BY date LIMIT ?",
         (start_day, max(n, 1)),
@@ -267,6 +273,16 @@ def trading_days_ahead(start_day: str, n: int) -> str:
     if len(rows) >= n:
         return rows[n - 1]["date"]
     import datetime as _dt
+
+    broker = get_broker()
+    if broker.configured:
+        end = (_dt.date.fromisoformat(start_day) + _dt.timedelta(days=n * 2 + 10)).isoformat()
+        try:
+            cal = [c.get("date") for c in broker.calendar(start_day, end)]
+            if len(cal) >= n:
+                return cal[n - 1]
+        except BrokerError:
+            pass
 
     d = _dt.date.fromisoformat(start_day) + _dt.timedelta(days=n + 3)
     return d.isoformat()

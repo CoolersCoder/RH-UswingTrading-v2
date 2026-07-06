@@ -79,6 +79,26 @@ def promote_to_breakeven(broker: Broker, pos: dict) -> None:
     log.info("pos %s %s: stage 1, runner stop -> breakeven %.2f", pos_id, pos["symbol"], breakeven)
 
 
+def covered_shares(live_rows: list[dict]) -> float:
+    """券商侧活动卖单真正覆盖的股数。
+
+    OCO 的限价腿与止损腿 (role 同前缀, 后者带 _stop 后缀) 是**同一批股数
+    的一份保护**, 只能计一次 —— 逐单累加会双计, 把裸仓误判为全覆盖
+    (2026-07-06 纸面首日混沌测试抓到的真实事故: 撤掉 OCO-A 后 61 股裸奔,
+    自愈却认为 62+62=124 ≥ 123)。止损腿单独存活 (对腿已消失) 时照常计入。
+    """
+    by_role: dict[str, float] = {}
+    for r in live_rows:
+        role = r.get("role") or ""
+        by_role[role] = by_role.get(role, 0.0) + float(r.get("remaining") or 0)
+    total = 0.0
+    for role, q in by_role.items():
+        if role.endswith("_stop") and role[: -len("_stop")] in by_role:
+            continue  # OCO 对的另一半已计入
+        total += q
+    return total
+
+
 def heal_missing_ladder(broker: Broker, pos: dict, broker_qty: float) -> bool:
     """止损自愈: 检查在券商侧的活动卖单是否覆盖剩余股数; 缺失则重挂。
 
@@ -87,7 +107,7 @@ def heal_missing_ladder(broker: Broker, pos: dict, broker_qty: float) -> bool:
     pos_id = pos["id"]
     active = [o for o in store.orders_for_position(pos_id, active_only=True)
               if o["side"] == "sell"]
-    covered = 0.0
+    live_rows = []
     for o in active:
         try:
             live = broker.get_order(o["broker_order_id"])
@@ -98,7 +118,9 @@ def heal_missing_ladder(broker: Broker, pos: dict, broker_qty: float) -> bool:
         store.update_order_status(o["broker_order_id"], st,
                                   _f(live.get("filled_avg_price")), _f(live.get("filled_qty")))
         if st in ("new", "accepted", "partially_filled", "held", "pending_new"):
-            covered += float(live.get("qty") or 0) - float(live.get("filled_qty") or 0)
+            live_rows.append({"role": o["role"],
+                              "remaining": float(live.get("qty") or 0) - float(live.get("filled_qty") or 0)})
+    covered = covered_shares(live_rows)
 
     if covered >= broker_qty - 0.01 or broker_qty < 1:
         return False
