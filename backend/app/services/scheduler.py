@@ -29,7 +29,7 @@ from ..data import bars, universe
 from ..strategy import regime, screener
 from ..trading import monitor
 from ..trading import executor as executor_mod
-from . import ai, notify
+from . import ai, notify, reports
 
 log = logging.getLogger("swing2.scheduler")
 
@@ -154,6 +154,7 @@ def job_eod() -> dict:
     if not _is_trading_day():
         return {"skipped": "非交易日"}
     out = monitor.eod_reconcile()
+    out["backfill"] = reports.backfill_missing_daily_pnl()["backfilled"]
     day = bars.today_str()
     closed_today = [dict(r) for r in db.query(
         "SELECT symbol, realized_pnl, return_pct, holding_days, exit_reason "

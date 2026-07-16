@@ -7,14 +7,19 @@ from typing import Optional
 
 from .. import config
 from ..core import db, store
+from ..data import bars
 from ..trading import risk
 from ..trading.broker import BrokerError, get_broker
 
 log = logging.getLogger("swing2.reports")
 
 
-def write_daily_pnl(day: str) -> dict:
-    """EOD: 汇总当日已实现盈亏 → daily_pnl (green = realized > 0)。"""
+def write_daily_pnl(day: str, *, live_equity: Optional[bool] = None) -> dict:
+    """EOD: 汇总当日已实现盈亏 → daily_pnl (green = realized > 0)。
+
+    补算历史日 (day ≠ 今日) 时自动关闭 live_equity —— 券商 equity/unrealized 快照
+    只反映当下, 盖到历史行会污染权益曲线; 补算行的 equity_close 留 NULL (曲线自动跳过)。
+    """
     trades = store.trades_for_day(day)
     realized = 0.0
     exits = 0
@@ -28,9 +33,11 @@ def write_daily_pnl(day: str) -> dict:
         elif t["side"] == "buy" and t["role"] == "entry":
             entries += 1
 
+    if live_equity is None:
+        live_equity = day == bars.today_str()
     equity = unrealized = None
     broker = get_broker()
-    if broker.configured:
+    if live_equity and broker.configured:
         try:
             account = broker.account()
             equity = float(account.get("equity") or 0)
@@ -49,6 +56,27 @@ def write_daily_pnl(day: str) -> dict:
             "equity": equity}
 
 
+def backfill_missing_daily_pnl(through: Optional[str] = None) -> dict:
+    """自愈: 补算 [首笔成交日 .. through] 内『有成交但缺 daily_pnl 行』的交易日。
+
+    根因是 EOD 作业只结算当日 + 漏跑 (Mac 睡过头/进程未起) 的天永不回补。
+    through 默认昨日 —— 今日仍走正常 EOD (含券商快照)。补算行不回填券商权益。
+    """
+    through = through or bars.today_str()
+    have = {r["day"] for r in db.query("SELECT day FROM daily_pnl")}
+    days = [r["d"] for r in db.query(
+        "SELECT DISTINCT substr(filled_at, 1, 10) d FROM trades "
+        "WHERE substr(filled_at, 1, 10) <= ? ORDER BY d", (through,))]
+    filled = []
+    for d in days:
+        if d in have:
+            continue
+        out = write_daily_pnl(d, live_equity=False)
+        filled.append({"day": d, "realized": out["realized"]})
+        log.info("backfill daily_pnl %s realized=%s", d, out["realized"])
+    return {"backfilled": filled}
+
+
 def daily_pnl(start: str = "1970-01-01", end: str = "2100-01-01") -> list[dict]:
     return [dict(r) for r in db.query(
         "SELECT * FROM daily_pnl WHERE day >= ? AND day <= ? ORDER BY day", (start, end))]
@@ -65,8 +93,11 @@ def equity_curve(limit: int = 400) -> list[dict]:
 def scorecard() -> dict:
     """晋级记分卡: 实盘讨论前必须达标的前向纸面指标 (Phase 3 标准)。"""
     rows = daily_pnl()
+    # broker_lost = 券商侧丢仓异常, 非策略决策产物, 不计入策略胜率/盈亏因子;
+    # 其权益冲击已由券商真实 equity 进入回撤指标, 诚实性不受影响。
     closed = [dict(r) for r in db.query(
-        "SELECT * FROM positions WHERE status = 'closed' AND exit_reason != 'end' ORDER BY closed_date")]
+        "SELECT * FROM positions WHERE status = 'closed' "
+        "AND exit_reason NOT IN ('end', 'broker_lost') ORDER BY closed_date")]
 
     n_days = len(rows)
     green_days = sum(1 for r in rows if (r["realized_pnl"] or 0) > 0)
@@ -159,16 +190,41 @@ def worst_case() -> dict:
     }
 
 
+def account_snapshot() -> Optional[dict]:
+    """账户资金一览: 现金 / 投入成本 / 持仓市值 / 总权益。券商未配置返回 None。
+
+    三个数都取券商真实口径, 保证 现金 + 持仓市值 ≈ 总权益:
+    invested_cost = Σ 券商 cost_basis (你真实投进去的钱, 含台账外残留仓);
+    market_value  = 券商 long_market_value (这些仓现在值多少);
+    二者之差 = 浮盈。"""
+    broker = get_broker()
+    if not broker.configured:
+        return None
+    try:
+        a = broker.account()
+        cost = sum(float(p.get("cost_basis") or 0) for p in broker.positions())
+    except BrokerError as exc:
+        log.error("account snapshot fetch failed: %s", exc)
+        return None
+    return {
+        "cash": round(float(a.get("cash") or 0), 2),
+        "invested_cost": round(cost, 2),
+        "market_value": round(float(a.get("long_market_value") or 0), 2),
+        "equity": round(float(a.get("equity") or 0), 2),
+    }
+
+
 def book_summary() -> dict:
-    """持仓组合体检: 平均两两相关性 + 对 SPY 的组合 beta。
+    """持仓组合体检: 资金一览 + 平均两两相关性 + 对 SPY 的组合 beta。
 
     行业分散 ≠ 真分散 —— 这两个数告诉你实际押了几注。"""
     from ..data import bars
     from ..strategy.screener import corr63
 
+    account = account_snapshot()
     syms = [p["symbol"] for p in store.open_positions()]
     if len(syms) == 0:
-        return {"positions": 0}
+        return {"positions": 0, "account": account}
     dfs = {s: bars.read_df(s).tail(80) for s in syms}
     spy = bars.read_df("SPY").tail(80)
 
@@ -190,6 +246,7 @@ def book_summary() -> dict:
 
     return {
         "positions": len(syms),
+        "account": account,
         "avg_pairwise_corr": round(sum(corrs) / len(corrs), 2) if corrs else None,
         "max_pairwise_corr": round(max(corrs), 2) if corrs else None,
         "portfolio_beta": round(sum(betas) / len(betas), 2) if betas else None,

@@ -8,8 +8,16 @@ import { Badge, Button, Card, Empty, ErrorNote, PageHeader, PnLValue, Skeleton }
 import RProgress from "@/components/RProgress";
 import Term from "@/components/Term";
 
+interface AccountSnapshot {
+  cash: number;
+  invested_cost: number;
+  market_value: number;
+  equity: number;
+}
+
 interface BookSummary {
   positions: number;
+  account?: AccountSnapshot | null;
   avg_pairwise_corr?: number | null;
   max_pairwise_corr?: number | null;
   portfolio_beta?: number | null;
@@ -22,6 +30,34 @@ export default function PositionsPage() {
   return (
     <>
       <PageHeader title="持仓" desc="梯子阶段: 全仓 → T1 半仓落袋+保本 → T2/时停" />
+
+      {open.data?.summary?.account && (() => {
+        const a = open.data.summary.account;
+        const upnl = a.market_value - a.invested_cost;
+        return (
+          <div className="num mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-line bg-raised px-4 py-3">
+              <div className="text-xs text-faint">手头现金</div>
+              <div className="mt-1 text-lg font-semibold text-ink">{fmtUsd(a.cash)}</div>
+            </div>
+            <div className="rounded-xl border border-line bg-raised px-4 py-3">
+              <div className="text-xs text-faint">投入成本</div>
+              <div className="mt-1 text-lg font-semibold text-ink">{fmtUsd(a.invested_cost)}</div>
+            </div>
+            <div className="rounded-xl border border-line bg-raised px-4 py-3">
+              <div className="text-xs text-faint">持仓市值</div>
+              <div className="mt-1 text-lg font-semibold text-ink">{fmtUsd(a.market_value)}</div>
+              <div className={`text-xs ${upnl >= 0 ? "text-up" : "text-down"}`}>
+                浮盈 {upnl >= 0 ? "+" : ""}{fmtUsd(upnl)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-line bg-raised px-4 py-3">
+              <div className="text-xs text-faint">总权益</div>
+              <div className="mt-1 text-lg font-semibold text-ink">{fmtUsd(a.equity)}</div>
+            </div>
+          </div>
+        );
+      })()}
 
       {open.data?.summary && open.data.summary.positions > 1 && (
         <div className="num mb-4 flex flex-wrap gap-2 text-xs">
@@ -113,6 +149,7 @@ export default function PositionsPage() {
               <thead>
                 <tr className="border-b border-line text-left text-xs text-faint">
                   <th className="pb-2 pr-3 font-medium">标的</th>
+                  <th className="pb-2 pr-3 font-medium">买入日</th>
                   <th className="pb-2 pr-3 font-medium">平仓日</th>
                   <th className="pb-2 pr-3 font-medium">退出原因</th>
                   <th className="pb-2 pr-3 text-right font-medium">持仓天数</th>
@@ -126,6 +163,7 @@ export default function PositionsPage() {
                   return (
                     <tr key={p.id} className="border-b border-line/50">
                       <td className="py-2.5 pr-3 font-semibold">{p.symbol}</td>
+                      <td className="py-2.5 pr-3 text-dim">{p.opened_date ?? "—"}</td>
                       <td className="py-2.5 pr-3 text-dim">{p.closed_date ?? "—"}</td>
                       <td className="py-2.5 pr-3">
                         <Badge tone={pnl >= 0 ? "up" : "down"}>

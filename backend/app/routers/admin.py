@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..data import bars, universe
-from ..services import scheduler
+from ..services import reports, scheduler
 from ..trading import monitor
 
 router = APIRouter(tags=["admin"])
@@ -25,6 +25,12 @@ def reconcile() -> dict:
 @router.post("/admin/tick")
 def tick() -> dict:
     return monitor.tick()
+
+
+@router.post("/admin/backfill-daily-pnl")
+def backfill_daily_pnl(through: str | None = None) -> dict:
+    """补算漏结算的日账本 (有成交但缺 daily_pnl 行的交易日)。through 默认今日。"""
+    return reports.backfill_missing_daily_pnl(through)
 
 
 @router.get("/admin/jobs")
