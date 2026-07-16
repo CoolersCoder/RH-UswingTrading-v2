@@ -75,7 +75,13 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
             o = pre.open[sym][i]
             if np.isnan(o) or o <= 0:
                 continue
-            if abs(o / cand["signal_close"] - 1) > p.gap_skip_pct:
+            # 强票热票 (RS 达标) 可用更宽的跳空阈值; 未配置则与全局一致
+            gap_lim = p.gap_skip_pct
+            if (p.gap_skip_strong_pct is not None
+                    and cand.get("rs63") is not None
+                    and cand["rs63"] >= p.gap_strong_min_rs):
+                gap_lim = p.gap_skip_strong_pct
+            if abs(o / cand["signal_close"] - 1) > gap_lim:
                 continue
             risk_ps = stop_mults.get(cand["setup"], p.stop_mult_breakout) * cand["atr"]
             if risk_ps <= 0:

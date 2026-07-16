@@ -24,6 +24,8 @@ class BtParams:
     stop_mult_breakout: float = 2.0
     stop_mult_snapback: float = 2.5  # 均值回归需要更宽止损（回调可以更深）
     gap_skip_pct: float = 0.02
+    gap_skip_strong_pct: float | None = None  # 强票专用跳空阈值 (None=与全局相同, 即不给强票开后门)
+    gap_strong_min_rs: float = 0.10  # 63日 RS ≥ 此值算「强票热票」, 适用上面的放宽阈值
     cost_bps: float = 10.0
     min_price: float = 20.0
     min_dollar_vol: float = 50e6
