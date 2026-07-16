@@ -100,8 +100,12 @@ tradeapp 验证过因子无 alpha。市场操控/资金流最终都在价格和�
 幸存者偏差只作方向参考」。故不把龙头形态并入实盘 (会污染 Phase 2 记分卡), 而是开
 `strategy/leaders.py` 影子轨道: 每日盘前和主计划一起算龙头候选 (三套各 top-3,
 只在 risk_on 出手), **只记录到 `shadow_plans` 表、不下真单**, 次日开盘入场、同梯子
-规则前向模拟。一个月后 `GET /api/admin/shadow-leaders` 出龙头记分卡, 与主策略同期
-对比。龙头形态刻意不进主 `SETUPS`, 实盘永不成交, 不经 `risk.py`, 主记分卡零污染。
+规则前向模拟。`GET /api/admin/shadow-leaders` 出龙头记分卡, 与主策略同期对比。
+龙头形态刻意不进主 `SETUPS`, 实盘永不成交, 不经 `risk.py`, 主记分卡零污染。
+
+裁决时钟按**累计 20 个 risk_on 交易日**走, 不按日历月 (记分卡 `verdict_clock.ready`
+亮了才裁决): 龙头只在 risk_on 观测, caution/risk_off 天实验待机 —— 2026-07-06 上线
+后首两周 regime 全 caution, 观测数为 0, 日历月到期时可能无数据可判。
 
 ## Phase 1 结论 (2026-07-03, 诚实记录)
 

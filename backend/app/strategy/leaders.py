@@ -27,6 +27,11 @@ from .setups import LEADER_SETUPS, build_context
 _LEADER_STOP_MULT = 2.0
 # 影子评估成本: 3bps/边 (回测「现实口径」, 与 theories/sector 实验一致)
 _COST_RATE = 0.0003
+# 裁决时钟: 龙头只在 risk_on 观测, caution/risk_off 天实验待机 —— 日历月不保证
+# 有数据 (2026-07-06 上线后首两周全 caution, 观测数 0)。故裁决按「累计 risk_on
+# 交易日」计数, 20 天 ≈ 一个有效观测月, 与主记分卡 trading_days 目标同尺。
+_VERDICT_RISK_ON_DAYS = 20
+_TRACK_START = "2026-07-06"  # 影子轨道上线日
 
 
 @dataclass
@@ -266,8 +271,21 @@ def scorecard() -> dict:
     by_setup: dict[str, dict] = {}
     for key in LEADER_SETUPS:
         by_setup[key] = _agg([r for r in rows if r["setup"] == key])
+
+    clock = db.query_one(
+        "SELECT COUNT(*) total, "
+        "SUM(CASE WHEN state = 'risk_on' THEN 1 ELSE 0 END) risk_on "
+        "FROM regime_snapshots WHERE day >= ?", (_TRACK_START,))
+    risk_on_days = int((clock["risk_on"] if clock else 0) or 0)
     return {
         "logged_total": total_logged, "evaluated": len(rows),
         "pending_eval": pending, "skipped_gap": skipped,
         "overall": _agg(rows), "by_setup": by_setup,
+        "verdict_clock": {
+            "observed_days": int((clock["total"] if clock else 0) or 0),
+            "risk_on_days": risk_on_days,
+            "target_risk_on_days": _VERDICT_RISK_ON_DAYS,
+            "ready": risk_on_days >= _VERDICT_RISK_ON_DAYS,
+            "note": "龙头只在 risk_on 观测, 裁决时钟按累计 risk_on 交易日走, 不按日历月。",
+        },
     }

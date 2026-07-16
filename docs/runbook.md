@@ -61,16 +61,20 @@ Mac 休眠时作业不跑, 唤醒后 5 分钟宽限内的 monitor tick 会补 (�
 | 紧急停机/恢复 | `curl -X POST :8500/api/risk/{halt,resume}` 或网页 /risk |
 | 单元测试 | `cd backend && .venv/bin/python -m pytest` |
 
-## 强势龙头影子轨道 —— 一个月后怎么裁决 (2026-08-06 前后)
+## 强势龙头影子轨道 —— 累计 20 个 risk_on 交易日后怎么裁决
 
 背景与设计见 [strategy.md#强势龙头影子检验](strategy.md#强势龙头影子检验)。轨道每
-交易日盘前自动积累 (只 risk_on 出手, 只记录不下单)。约一个月后按下面走:
+交易日盘前自动积累 (只 risk_on 出手, 只记录不下单)。**裁决时钟按累计 risk_on 交易
+日走, 不按日历月** —— caution/risk_off 天龙头形态待机, 日历月到期不保证有数据
+(2026-07-06 上线后首两周全 caution, 观测数 0)。记分卡 `verdict_clock.ready` 亮了
+按下面走:
 
 **1. 取记分卡**
 ```bash
 curl -s :8500/api/admin/shadow-leaders | python3 -m json.tool
 ```
-读三个数: `evaluated` (已评估交易数, <30 说明样本太薄别急着下结论)、`overall`
+先看 `verdict_clock` (risk_on_days/target_risk_on_days, ready=false 就继续等), 再读
+三个数: `evaluated` (已评估交易数, <30 说明样本太薄别急着下结论)、`overall`
 (总体 期望R/PF/胜率)、`by_setup` (rs_leader / trend_template / near_52w_high 各自)。
 
 **2. 和主策略同期对比** (务必同口径, 别拿龙头比历史回测)
@@ -83,7 +87,7 @@ curl -s :8500/api/pnl/scorecard | python3 -m json.tool   # 主策略同期前向
   只上一个增强」纪律, 且要先补一个回测/实盘对拍测试)。
 - 只有 `near_52w_high` 亮 (大概率) → 它本就是排队中的 E2, 按原计划单独上, 不动其余两套。
 - 全都不过闸 (回测预期结果) → 结论落地: 纯龙头突破在本宇宙无净 alpha, 关掉影子轨道
-  或继续挂着当长期对照。样本太薄 (<30) → 再挂一个月。
+  或继续挂着当长期对照。样本太薄 (<30) → 再等下一个 20 天 risk_on 周期。
 
 **4. 如需临时补跑/重算** (改了形态代码或想手动触发)
 ```bash
