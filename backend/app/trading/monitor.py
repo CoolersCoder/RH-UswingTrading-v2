@@ -151,50 +151,71 @@ def _time_stop_backstop(broker, day: str) -> dict:
 # ---------------------------------------------------------------- fills
 
 def _sync_fills(broker, day: str) -> dict:
-    """同步券商订单状态; 入场成交 → 建台账仓 + 挂初始梯子。"""
+    """同步券商订单状态; 入场成交 → 建台账仓 + 挂初始梯子。
+
+    单个订单对账失败只记错误继续 —— 一个坏单不能阻塞其余订单的成交确认
+    (卡住新入场单的梯子挂单 = 裸仓)。"""
     recent = broker.orders(status="all", limit=200)
     entry_fills = 0
+    errors = 0
     for bo in recent:
-        oid = bo.get("id", "")
-        local = store.order_by_broker_id(oid)
-        if not local:
-            continue
-        st = bo.get("status", "")
-        store.update_order_status(oid, st, _f(bo.get("filled_avg_price")), _f(bo.get("filled_qty")))
-        if st in _FILLED and float(bo.get("filled_qty") or 0) > 0:
-            store.record_trade(
-                position_id=local["position_id"], symbol=bo["symbol"],
-                side=bo["side"], qty=float(bo["filled_qty"]),
-                price=float(bo.get("filled_avg_price") or 0), role=local["role"],
-                broker_order_id=oid, filled_at=(bo.get("filled_at") or "")[:19],
-            )
+        try:
+            entry_fills += _sync_one_order(broker, bo, day)
+        except Exception:  # noqa: BLE001
+            errors += 1
+            log.exception("sync fill %s %s failed", bo.get("symbol"), bo.get("id"))
+    out = {"entry_fills": entry_fills}
+    if errors:
+        out["errors"] = errors
+    return out
 
-        # 入场成交且还没建仓 → 建仓 + 初始梯子
-        if local["role"] == "entry" and st in _FILLED and local["plan_id"]:
-            plan = store.get_plan(local["plan_id"])
-            if plan and not store.get_open_position_by_symbol(bo["symbol"]):
-                fill_px = float(bo.get("filled_avg_price") or 0)
-                qty = float(bo.get("filled_qty") or 0)
-                risk_ps = (plan["signal_close"] or fill_px) - (plan["stop_init"] or 0)
-                account_number = ""
-                try:
-                    account_number = broker.account().get("account_number", "")
-                except BrokerError:
-                    pass
-                pos_id = store.create_position(
-                    symbol=bo["symbol"], qty=qty, avg_entry_price=fill_px,
-                    plan_id=plan["id"], stop=fill_px - risk_ps,
-                    target1=fill_px + config.TARGET1_R * risk_ps,
-                    target2=fill_px + config.TARGET2_R * risk_ps,
-                    opened_date=day,
-                    time_stop_date=executor.trading_days_ahead(day, config.TIME_STOP_DAYS),
-                    entry_features=executor.plan_entry_features(plan),
-                    account_number=account_number,
-                )
-                pos = store.get_position(pos_id)
-                ladder.place_initial_ladder(broker, pos)
-                entry_fills += 1
-    return {"entry_fills": entry_fills}
+
+def _sync_one_order(broker, bo: dict, day: str) -> int:
+    """单个券商订单对账。返回本单新建的仓数 (0/1)。"""
+    oid = bo.get("id", "")
+    local = store.order_by_broker_id(oid)
+    if not local:
+        return 0
+    st = bo.get("status", "")
+    store.update_order_status(oid, st, _f(bo.get("filled_avg_price")), _f(bo.get("filled_qty")))
+    if st in _FILLED and float(bo.get("filled_qty") or 0) > 0:
+        store.record_trade(
+            position_id=local["position_id"], symbol=bo["symbol"],
+            side=bo["side"], qty=float(bo["filled_qty"]),
+            price=float(bo.get("filled_avg_price") or 0), role=local["role"],
+            broker_order_id=oid, filled_at=(bo.get("filled_at") or "")[:19],
+        )
+
+    # 入场成交且该 plan 从未建过仓 → 建仓 + 初始梯子。判重必须按 plan 且
+    # 不限状态: 已平旧仓的 entry 成交单会在券商最近订单里停留数日, 只按
+    # symbol 查 open 会让每个 tick 都重试建仓 (position_key 冲突 → 崩溃)。
+    if local["role"] != "entry" or st not in _FILLED or not local["plan_id"]:
+        return 0
+    plan = store.get_plan(local["plan_id"])
+    if not plan or store.get_position_by_plan(plan["id"]) \
+            or store.get_open_position_by_symbol(bo["symbol"]):
+        return 0
+    fill_px = float(bo.get("filled_avg_price") or 0)
+    qty = float(bo.get("filled_qty") or 0)
+    risk_ps = (plan["signal_close"] or fill_px) - (plan["stop_init"] or 0)
+    account_number = ""
+    try:
+        account_number = broker.account().get("account_number", "")
+    except BrokerError:
+        pass
+    pos_id = store.create_position(
+        symbol=bo["symbol"], qty=qty, avg_entry_price=fill_px,
+        plan_id=plan["id"], stop=fill_px - risk_ps,
+        target1=fill_px + config.TARGET1_R * risk_ps,
+        target2=fill_px + config.TARGET2_R * risk_ps,
+        opened_date=day,
+        time_stop_date=executor.trading_days_ahead(day, config.TIME_STOP_DAYS),
+        entry_features=executor.plan_entry_features(plan),
+        account_number=account_number,
+    )
+    pos = store.get_position(pos_id)
+    ladder.place_initial_ladder(broker, pos)
+    return 1
 
 
 # ---------------------------------------------------------------- ladder transitions
@@ -235,12 +256,18 @@ def _finalize_position(pos: dict, day: str) -> None:
     pos_id = pos["id"]
     sells = [t for t in _trades_for_position(pos_id) if t["side"] == "sell"]
     if not sells:
-        # 没有卖出流水却没仓位 —— 异常, 保守地按入场价结算并告警
-        log.error("pos %s %s: vanished without sell fills", pos_id, pos["symbol"])
-        notify.alert(f"持仓 {pos['symbol']} 在券商侧消失但无卖出成交, 请人工核对",
+        # 券商侧消仓却无卖出成交 —— 券商侧丢仓 (paper 引擎不一致/账户重置等)。
+        # 诚实结算: 按全额成本核销 (exit=0), 打专用标签 broker_lost 让记分卡排除,
+        # 绝不伪造平价平仓掩盖 —— 真实权益冲击已由券商 equity 如实进回撤指标。
+        qty = pos.get("qty_opened") or pos.get("qty") or 0
+        entry = pos["avg_entry_price"] or 0
+        log.error("pos %s %s: vanished without sell fills (write off $%.2f)",
+                  pos_id, pos["symbol"], entry * qty)
+        notify.alert(f"持仓 {pos['symbol']} 在券商侧消失但无卖出成交, 已按全额成本 "
+                     f"${entry * qty:,.2f} 核销, 请人工核对券商账户",
                      subject="swing2 台账异常")
-        store.close_position_row(pos_id, exit_price=pos["avg_entry_price"], realized_pnl=0.0,
-                                 exit_reason="unknown", closed_date=day,
+        store.close_position_row(pos_id, exit_price=0.0, realized_pnl=round(-entry * qty, 2),
+                                 exit_reason="broker_lost", closed_date=day,
                                  holding_days=_holding_days(pos, day))
         return
     entry = pos["avg_entry_price"] or 0

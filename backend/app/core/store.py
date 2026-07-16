@@ -58,6 +58,13 @@ def get_open_position_by_symbol(symbol: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
+def get_position_by_plan(plan_id: int) -> Optional[dict]:
+    """该 plan 建过的仓 (不限状态) —— 入场成交判重必须含已平仓, 只查 open 会
+    让已平旧仓的成交单反复触发重建仓。"""
+    row = db.query_one("SELECT * FROM positions WHERE plan_id = ?", (plan_id,))
+    return dict(row) if row else None
+
+
 def create_position(*, symbol: str, qty: float, avg_entry_price: float, plan_id: int,
                     stop: float, target1: float, target2: float, opened_date: str,
                     time_stop_date: str, entry_features: dict, account_number: str) -> int:
@@ -71,7 +78,9 @@ def create_position(*, symbol: str, qty: float, avg_entry_price: float, plan_id:
          opened_date, time_stop_date, json.dumps(entry_features, ensure_ascii=False),
          account_number, time.time()),
     )
-    if cur.lastrowid:
+    # INSERT 被忽略 (position_key 冲突) 时 lastrowid 是连接级残留值, 可能指向
+    # 别的表的行 —— 只有 rowcount==1 代表真的插入了新行, 否则按 key 回查。
+    if cur.rowcount == 1:
         return cur.lastrowid
     row = db.query_one("SELECT id FROM positions WHERE position_key = ?", (key,))
     return row["id"]
