@@ -42,8 +42,22 @@ launchctl bootout gui/$(id -u)/com.swing2.backend        # 卸载 (之后才能 
 
 注意: launchd 托管期间 `./run.sh` 会拒绝启动 (防双实例双监控器, v1 事故);
 改前端代码要先 `cd web && npm run build` 再 kickstart web。
-Mac 休眠时作业不跑, 唤醒后 5 分钟宽限内的 monitor tick 会补 (时停另有兜底);
-交易时段建议系统设置里关掉自动休眠 (或 `caffeinate -s`)。
+
+### 失联防护 (2026-07-14 睡眠 / 07-15 断网两次静默停摆后的三层防线)
+
+1. **防睡眠**: 后端 plist 已用 `caffeinate -s` 包裹 —— 后端活着且插电时机器
+   不睡。电池供电或合盖仍会睡, 交易日别拔电源、别合盖。
+2. **外部 dead man's switch** (`HEARTBEAT_URL`, .env): 每个健康 monitor tick
+   GET 一次该 URL; 机器睡了/断网时本机发不出邮件, 只有外部服务能发现失联。
+   到 healthchecks.io 建一个 check (Period=10 分钟, Grace=10 分钟, 只在交易
+   时段告警可用 cron 型 `*/5 9-16 * * MON-FRI` America/New_York), 把 ping URL
+   填进 `.env` 的 `HEARTBEAT_URL=` 后 kickstart 后端。未配置时此层静默关闭。
+3. **恢复通报**: 券商连续 ≥3 个 tick 不可达再恢复后, 自动发邮件汇报失联时长,
+   提醒人工核对持仓与保护腿 (失联窗口内梯子迁移/自愈/熔断都没跑)。
+
+退市/坏数据票黑名单: `universe.add_to_blacklist("XXX", "原因")` (kv
+`symbol_blacklist`) —— 从扫描宇宙和每日数据拉取中剔除, 历史 bars 保留。
+已入名单: SATS (2026-07-17, EchoStar 退市后 yfinance 每天报错重试)。
 
 ## 日常操作
 

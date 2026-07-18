@@ -113,6 +113,9 @@ NOTIFY_SMTP_USER = _str("NOTIFY_SMTP_USER")
 NOTIFY_SMTP_PASS = _str("NOTIFY_SMTP_PASS")
 NOTIFY_EMAIL_FROM = _str("NOTIFY_EMAIL_FROM")
 NOTIFY_EMAIL_TO = _str("NOTIFY_EMAIL_TO")
+# 外部 dead man's switch (healthchecks.io 类): 每个健康监控 tick GET 一次此 URL,
+# 外部服务超时未收到即告警。机器睡眠/断网时本机发不出邮件, 这是唯一可靠的失联告警。
+HEARTBEAT_URL = _str("HEARTBEAT_URL")
 
 
 def halt_default() -> bool:

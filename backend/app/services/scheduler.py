@@ -68,8 +68,9 @@ def job_premarket() -> dict:
     if not _is_trading_day():
         return {"skipped": "非交易日"}
     day = bars.today_str()
-    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
-                               "SPY", "^VIX", "^VIX3M"]))
+    bl = universe.blacklist()
+    syms = [s for s in dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
+                                      "SPY", "^VIX", "^VIX3M"]) if s not in bl]
     cap = bars.capture_batch(syms, lookback_days=14)
     earnings.refresh()  # 财报日历 (fail-open, 旧缓存兜底)
     earnings.alert_if_stale()
@@ -145,9 +146,14 @@ def job_expire_stale_plans() -> None:
     day = bars.today_str()
     for p in store.plans_for_day(day, status="proposed"):
         store.set_plan_status(p["id"], "expired", "10:30 前未获批准")
+    # 区分两种过期: proposed=人没批; approved=已批准却没被执行 (生成晚于
+    # 执行窗口 / 执行作业故障) —— 后者是系统问题, 复盘时必须能一眼分辨。
     db.execute(
-        "UPDATE plans SET status = 'expired', block_reason = '交易日已过, 未执行' "
-        "WHERE trade_date < ? AND status IN ('proposed', 'approved')", (day,))
+        "UPDATE plans SET status = 'expired', block_reason = '已批准但未被执行 (生成晚于执行窗口或执行作业故障)' "
+        "WHERE trade_date < ? AND status = 'approved'", (day,))
+    db.execute(
+        "UPDATE plans SET status = 'expired', block_reason = '交易日已过, 未获批准' "
+        "WHERE trade_date < ? AND status = 'proposed'", (day,))
 
 
 def job_eod() -> dict:
@@ -195,7 +201,9 @@ def job_weekly_review() -> dict:
 
 def job_weekly() -> dict:
     """周日: 全量增量刷新 + 宇宙/行业更新 + 日志轮转 (备份已由每日作业负责)。"""
-    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY"]))
+    bl = universe.blacklist()
+    syms = [s for s in dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
+                                      "SPY"]) if s not in bl]
     cap = bars.capture_batch(syms, lookback_days=30)
     universe.sp500_universe(refresh_days=0)
     universe.sectors(refresh_days=0)

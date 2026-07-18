@@ -13,6 +13,7 @@ from ..core import db
 
 _SP500_KV = "sp500_universe"
 _SP500_SECTORS_KV = "sp500_sectors"
+_BLACKLIST_KV = "symbol_blacklist"
 _SP500_CSV = (
     "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv",
     "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/master/data/constituents.csv",
@@ -69,10 +70,27 @@ def sectors(refresh_days: float = 30.0) -> Dict[str, str]:
     return cached.get("map") or {}
 
 
+def blacklist() -> set:
+    """退市/坏数据标的黑名单 (kv)。历史 bars 保留 (回测要用), 只从今后的
+    扫描宇宙和数据拉取里剔除 —— 退市票每天在 provider 链里反复重试报错。"""
+    return set((db.get_kv(_BLACKLIST_KV) or {}).get("symbols", []))
+
+
+def add_to_blacklist(symbol: str, reason: str = "") -> None:
+    cur = db.get_kv(_BLACKLIST_KV) or {}
+    symbols = set(cur.get("symbols", []))
+    symbols.add(symbol.upper())
+    reasons = cur.get("reasons", {})
+    reasons[symbol.upper()] = reason
+    db.set_kv(_BLACKLIST_KV, {"symbols": sorted(symbols), "reasons": reasons,
+                              "ts": time.time()})
+
+
 def scan_universe() -> List[str]:
-    """扫描宇宙 = 数据库现有全部标的（v1 已质量门控）∪ 当前 S&P 500。"""
+    """扫描宇宙 = 数据库现有全部标的（v1 已质量门控）∪ 当前 S&P 500, 减黑名单。"""
     from . import bars
 
     in_db = bars.symbols_in_db()
     sp = sp500_universe()
-    return list(dict.fromkeys([*in_db, *sp]))
+    bl = blacklist()
+    return [s for s in dict.fromkeys([*in_db, *sp]) if s not in bl]

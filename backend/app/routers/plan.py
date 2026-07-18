@@ -22,10 +22,29 @@ def get_regime() -> dict:
     return latest
 
 
+def _past_execute_window() -> bool:
+    """定时 execute (09:35 ET) 是否已过 —— 之后生成的计划没有作业会再碰它们。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    now_et = datetime.now(ZoneInfo("America/New_York"))
+    return (now_et.hour, now_et.minute) >= (9, 35)
+
+
 @router.post("/plan/generate")
 def generate() -> dict:
-    """手动触发盘前管道 (数据 → regime → 选股 → plans)。"""
-    return job_premarket()
+    """手动触发盘前管道 (数据 → regime → 选股 → plans)。
+
+    定时 execute (09:35 ET) 之后手动生成的计划没有任何作业会去执行 ——
+    auto 模式下 approved 计划静默搁浅到次日 expired (2026-07-13/15 共 5 个
+    计划因此废掉)。故 09:35 后补跑一次 execute_day: 跳空/风控/熔断闸门照走,
+    市场未开盘时 execute_day 自己会拒绝。"""
+    from .. import config
+
+    out = job_premarket()
+    if config.TRADE_MODE == "auto" and "plan_ids" in out and _past_execute_window():
+        out["execute"] = executor_mod.execute_day()
+    return out
 
 
 @router.get("/plan/today")

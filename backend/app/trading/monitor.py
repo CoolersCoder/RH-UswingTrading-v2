@@ -72,7 +72,40 @@ def tick() -> dict:
     except Exception:  # noqa: BLE001
         log.exception("update_marks failed")
 
+    _track_outage(out)
     return out
+
+
+def _track_outage(out: dict) -> None:
+    """失联跟踪 + 外部心跳。
+
+    2026-07-14 整机睡眠 / 07-15 盘中断网 3 小时, 两次全程零告警 —— 机器睡着
+    或断网时本机发不出任何邮件, 唯一可靠的告警是外部 dead man's switch:
+    每个健康 tick ping 一次 HEARTBEAT_URL (healthchecks.io 类服务), 外部
+    服务超时未收到 ping 即发告警。失联期间不 ping (监控名存实亡不算活着),
+    恢复后第一个健康 tick 发事后通报 (此时网络已通, SMTP 发得出去)。
+    """
+    dead = "fills_error" in out and "ladder_error" in out  # 券商完全不可达
+    state = db.get_kv("monitor_outage") or {}
+    if dead:
+        db.set_kv("monitor_outage", {"n": int(state.get("n", 0)) + 1,
+                                     "since": state.get("since") or out.get("day", "")})
+        return
+    if int(state.get("n", 0)) >= 3:
+        notify.alert(
+            f"监控失联已恢复: 期间连续 {state['n']} 次 tick 券商不可达 "
+            f"(自 {state.get('since', '?')}); 失联窗口内梯子迁移/自愈/熔断均未运行, "
+            "建议人工核对持仓与保护腿。",
+            subject="swing2 监控恢复通报")
+    if state:
+        db.set_kv("monitor_outage", {})
+    if config.HEARTBEAT_URL:
+        try:
+            import requests
+
+            requests.get(config.HEARTBEAT_URL, timeout=10)
+        except Exception as exc:  # noqa: BLE001 — 心跳失败绝不影响监控
+            log.warning("heartbeat ping failed: %s", exc)
 
 
 def _move_sentinel(broker, day: str) -> dict:

@@ -71,7 +71,15 @@ def execute_day(day: str | None = None) -> dict:
 
     results = []
     for plan in store.plans_for_day(day, status="approved"):
-        results.append(execute_plan(plan, day))
+        # 单计划异常绝不炸断循环 —— 一个标的取价失败让后面的计划全部
+        # 静默搁浅 (次日 expired), 比单个计划失败严重得多。
+        try:
+            results.append(execute_plan(plan, day))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("plan %s %s: execute crashed", plan["id"], plan["symbol"])
+            store.set_plan_status(plan["id"], "blocked", f"执行异常: {exc}")
+            results.append({"plan_id": plan["id"], "symbol": plan["symbol"],
+                            "status": "blocked", "reason": str(exc)})
     executed = sum(1 for r in results if r.get("status") == "executed")
     return {"day": day, "executed": executed, "results": results}
 

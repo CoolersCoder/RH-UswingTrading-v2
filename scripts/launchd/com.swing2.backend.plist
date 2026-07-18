@@ -4,8 +4,13 @@
 <dict>
     <key>Label</key>
     <string>com.swing2.backend</string>
+    <!-- caffeinate -s: 后端活着期间阻止系统睡眠 (仅限插电; 2026-07-03 与
+         07-14 两次整机睡眠让调度器停摆整个交易日)。电池供电或合盖仍会睡,
+         真正的失联兜底是 HEARTBEAT_URL 外部心跳。 -->
     <key>ProgramArguments</key>
     <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-s</string>
         <string>/Users/ray/Project/RH-Swingtrading-v2/backend/.venv/bin/uvicorn</string>
         <string>app.main:app</string>
         <string>--app-dir</string>
