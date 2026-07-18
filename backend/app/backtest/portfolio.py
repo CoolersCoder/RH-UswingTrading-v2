@@ -35,6 +35,7 @@ class Position:
     overnight_pnl: float = 0.0  # 隔夜部分 (Lou-Polk 诊断: 利润在隔夜还是日内)
     exit_reason: str = ""
     exit_i: int = -1
+    limit_fill: bool = False  # 跳空回落限价成交 (成交发生在盘中, 当日高点在成交前不可信)
 
 
 def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
@@ -81,27 +82,40 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                     and cand.get("rs63") is not None
                     and cand["rs63"] >= p.gap_strong_min_rs):
                 gap_lim = p.gap_skip_strong_pct
+            # 跳空处理: 阈值内按开盘市价成交; 向上超阈值且开启回落限价 → 挂当日限价
+            # @ signal_close*(1+阈值), 盘中回落触及 (low ≤ 限价) 按限价成交, 无前视;
+            # 向下跳空 = 坏消息缺口, 一律放弃。
+            e = o
+            limit_fill = False
             if abs(o / cand["signal_close"] - 1) > gap_lim:
-                continue
+                if not p.gap_limit_retry or o < cand["signal_close"]:
+                    continue
+                limit_px = cand["signal_close"] * (1 + gap_lim)
+                lo_day = pre.low[sym][i]
+                if np.isnan(lo_day) or lo_day > limit_px:
+                    continue
+                e = limit_px
+                limit_fill = True
             risk_ps = stop_mults.get(cand["setup"], p.stop_mult_breakout) * cand["atr"]
             if risk_ps <= 0:
                 continue
             shares = int((equity * p.risk_pct) // risk_ps)
-            max_by_weight = int((equity * p.max_position_pct) // o)
+            max_by_weight = int((equity * p.max_position_pct) // e)
             gross = sum(pos.qty_left * pre.close[pos.symbol][i - 1] for pos in open_pos
                         if not np.isnan(pre.close[pos.symbol][i - 1]))
             room = equity * p.max_gross_exposure - gross
-            max_by_room = int(max(room, 0) // o)
-            shares = min(shares, max_by_weight, max_by_room, int(cash // o))
+            max_by_room = int(max(room, 0) // e)
+            shares = min(shares, max_by_weight, max_by_room, int(cash // e))
             if shares < 1:
                 continue
-            notional = shares * o
+            notional = shares * e
             cash -= notional + notional * cost_rate
             open_pos.append(Position(
                 symbol=sym, sector=cand["sector"], setup=cand["setup"],
-                qty=shares, qty_left=shares, entry=o,
-                stop=o - risk_ps, t1=o + p.t1_r * risk_ps, t2=o + p.t2_r * risk_ps,
+                qty=shares, qty_left=shares, entry=e,
+                stop=e - risk_ps, t1=e + p.t1_r * risk_ps, t2=e + p.t2_r * risk_ps,
                 risk_ps=risk_ps, risk_dollars=shares * risk_ps, entry_i=i,
+                limit_fill=limit_fill,
             ))
             entries_today += 1
         pending = []
@@ -130,19 +144,22 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                 return pnl
 
             done = False
+            # 限价回落成交当日: 全日 high 大概率在成交前 (开盘跳空处), 目标腿不可信,
+            # 只查止损 (low 在限价下方 = 成交后继续跌, 时序一致) —— 好事不算坏事全算
+            tgt_ok = not (pos.limit_fill and pos.entry_i == i)
             if pos.stage == 0:
                 if lo <= pos.stop:
                     pos.realized += _sell(pos.stop, pos.qty_left)
                     pos.qty_left = 0
                     pos.exit_reason = "stop"
                     done = True
-                elif p.t1_frac > 0 and hi >= pos.t1 and pos.qty_left >= 2:
+                elif tgt_ok and p.t1_frac > 0 and hi >= pos.t1 and pos.qty_left >= 2:
                     half = int(pos.qty_left * p.t1_frac)
                     pos.realized += _sell(pos.t1, half)
                     pos.qty_left -= half
                     pos.stage = 1
                     pos.stop = pos.entry  # 保本
-                elif p.t1_frac == 0 and hi >= pos.t2:
+                elif tgt_ok and p.t1_frac == 0 and hi >= pos.t2:
                     pos.realized += _sell(pos.t2, pos.qty_left)
                     pos.qty_left = 0
                     pos.exit_reason = "target2"

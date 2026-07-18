@@ -136,6 +136,38 @@ def main() -> None:
             print(json.dumps(agg, ensure_ascii=False))
         db.set_kv("walk_forward_leaders", rows)
 
+    elif mode == "gapx":
+        # 跳空处理实验 (2026-07-16 LRCX 案例: 开盘+3%被拦, 盘中回落到+0.2%, 系统无二次机会)。
+        # 三个假设: G1 回落限价单 (不追高, 等回落) / G2 强票宽阈值 (追高, deef401) / G3 组合。
+        # 基线 = 实盘现行。回落限价建模保守: 按限价成交, 成交当日目标腿不计 (高点在成交前)。
+        p0 = BtParams()
+        pre = _pre(p0)
+        ALL3 = ("oversold_snapback", "pullback_ma", "breakout_volume")
+        BASE = dict(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0,
+                    allowed_setups=ALL3, sector_top_k=3)
+        experiments = [
+            ("G0 基线(实盘现行)", {}),
+            ("G1 回落限价单", {"gap_limit_retry": True}),
+            ("G2a 强票阈值3%", {"gap_skip_strong_pct": 0.03}),
+            ("G2b 强票阈值4%", {"gap_skip_strong_pct": 0.04}),
+            ("G3a 强票3%+回落限价", {"gap_skip_strong_pct": 0.03, "gap_limit_retry": True}),
+            ("G3b 强票4%+回落限价", {"gap_skip_strong_pct": 0.04, "gap_limit_retry": True}),
+        ]
+        rows = []
+        for name, over in experiments:
+            p = BtParams(**{**BASE, **over})
+            wf = walk_forward(pre, p, WINDOWS)
+            agg = {"exp": name, "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                   "gate": wf["gate_passed"]}
+            ws = wf["windows"]
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct", "cash_in_day_pct", "trades"):
+                vals = [w.get(key) for w in ws if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False))
+        db.set_kv("walk_forward_gapx", rows)
+
     elif mode == "sector":
         # 用户假设检验: 「热点/行业趋势缩小选股范围」的可回测版本 = 行业动量 top-K 过滤
         # 基线 = 现行配置 (all3/T1=0.75/T2=2/ts=5), 成本 3bps (现实口径)

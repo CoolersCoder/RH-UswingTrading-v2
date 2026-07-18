@@ -26,6 +26,7 @@ class BtParams:
     gap_skip_pct: float = 0.02
     gap_skip_strong_pct: float | None = None  # 强票专用跳空阈值 (None=与全局相同, 即不给强票开后门)
     gap_strong_min_rs: float = 0.10  # 63日 RS ≥ 此值算「强票热票」, 适用上面的放宽阈值
+    gap_limit_retry: bool = False  # 向上跳空超阈值不放弃, 改挂当日限价 @ signal_close*(1+阈值); 回落触及按限价成交, 向下跳空仍放弃
     cost_bps: float = 10.0
     min_price: float = 20.0
     min_dollar_vol: float = 50e6
