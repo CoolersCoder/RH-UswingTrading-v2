@@ -39,8 +39,16 @@ def approve(plan_id: int) -> dict:
     plan = store.get_plan(plan_id)
     if not plan:
         raise HTTPException(404, "计划不存在")
-    if plan["status"] not in ("proposed", "approved"):
+    if plan["status"] not in ("proposed", "approved", "skipped"):
+        # blocked (风控闸拒绝) 不开人工通道 —— 风控是唯一闸门
         raise HTTPException(422, f"计划状态为 {plan['status']}, 无法批准")
+    if plan["status"] == "skipped":
+        # 人工否决自动过滤 (跳空/宏观闸等): 允许复批但留干预痕迹, 供复盘对照
+        from ..trading.executor import log_intervention
+
+        log_intervention("reapprove_plan", symbol=plan["symbol"],
+                         detail={"plan_id": plan_id,
+                                 "prev_block_reason": plan["block_reason"]})
     store.set_plan_status(plan_id, "approved")
     return {"id": plan_id, "status": "approved"}
 
