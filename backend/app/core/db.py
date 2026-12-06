@@ -222,6 +222,22 @@ _SCHEMA = {
             source          TEXT,
             updated_at      REAL    NOT NULL DEFAULT 0
         )""",
+    "sa_snapshots": """
+        CREATE TABLE IF NOT EXISTS sa_snapshots (
+            day             TEXT    NOT NULL,
+            symbol          TEXT    NOT NULL,
+            price           REAL,
+            analyst_rating  TEXT,
+            analyst_count   INTEGER,
+            pt_upside_pct   REAL,
+            rs_rating       REAL,
+            beta            REAL,
+            market_cap      REAL,
+            avg_volume      REAL,
+            industry        TEXT,
+            file_mtime      REAL,
+            PRIMARY KEY (day, symbol)
+        )""",
     "kv": """
         CREATE TABLE IF NOT EXISTS kv (
             key             TEXT    PRIMARY KEY,

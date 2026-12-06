@@ -149,3 +149,13 @@ S2 (50/50) / S3 (60/40 @0.75ATR) 敏感性同向。AI 新闻「噪音 vs 基本�
 - 新字段 drop_cause (market/sector/noise/fundamental/none) + cause_evidence。记分卡 by_drop_cause 只统计升级后 (+think) 的判断。
 - 实测: NVDA → fundamental (NT 10-Q 内控重大缺陷, 旧口径误判为律所广告类诉讼); INTC → sector (个股 -7.2% vs SMH -6.0%)。
 - 接入交易前须先验证: 「噪音」组前向 5 日超额收益是否显著好于「基本面」组 (样本 ≥50)。
+
+
+### 接入用户每日 stockanalysis 快照 (2026-12-06)
+
+- 来源 `~/sa_daily/history/data_YYYYMMDD.csv` (`SA_DAILY_DIR`), 盘前作业开头入库 `sa_snapshots` (按文件 mtime 判重, 同日覆盖);
+  逐日入库 = 分析师评级/目标价的时点历史, 不受源目录 30 天清理影响。
+- 只取 评级/覆盖家数/目标价空间/RS 评分/beta/市值/行业; 技术与成交量指标不取 (规则: 只用 bars 自算)。
+- 用途: yfinance 缺分析师字段时补 (标 sa_filled, 不写回缓存); 基本面整体缺失时不伪造营收/现金流, 门槛照样不过;
+  新闻研判提示词附 SA 评级/目标价空间/RS 评分。
+- 评估: SA 满足主策略门槛的 69 只全部已在 bars 宇宙内 (不扩选股面); checksheet 挂单规则回测 +0.01~0.03R (12 年 6 年亏), 不采用。

@@ -11,17 +11,17 @@
     <array>
         <string>/usr/bin/caffeinate</string>
         <string>-s</string>
-        <string>/Users/ray/Project/RH-Swingtrading-v2/backend/.venv/bin/uvicorn</string>
+        <string>/Users/ray/Project/RH-UswingTrading-v2/backend/.venv/bin/uvicorn</string>
         <string>app.main:app</string>
         <string>--app-dir</string>
-        <string>/Users/ray/Project/RH-Swingtrading-v2/backend</string>
+        <string>/Users/ray/Project/RH-UswingTrading-v2/backend</string>
         <string>--host</string>
         <string>127.0.0.1</string>
         <string>--port</string>
         <string>8500</string>
     </array>
     <key>WorkingDirectory</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -35,8 +35,8 @@
         <integer>8192</integer>
     </dict>
     <key>StandardOutPath</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2/logs/backend.log</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2/logs/backend.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2/logs/backend.log</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2/logs/backend.log</string>
 </dict>
 </plist>

@@ -6,17 +6,17 @@
     <string>com.swing2.web</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/ray/Project/RH-Swingtrading-v2/web/node_modules/.bin/next</string>
+        <string>/Users/ray/Project/RH-UswingTrading-v2/web/node_modules/.bin/next</string>
         <string>start</string>
         <string>-p</string>
         <string>8501</string>
     </array>
     <key>WorkingDirectory</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2/web</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2/web</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>/Users/ray/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <string>/opt/homebrew/bin:/Users/ray/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
         <key>NODE_ENV</key>
         <string>production</string>
     </dict>
@@ -27,8 +27,8 @@
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <key>StandardOutPath</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2/logs/web.log</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2/logs/web.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/ray/Project/RH-Swingtrading-v2/logs/web.log</string>
+    <string>/Users/ray/Project/RH-UswingTrading-v2/logs/web.log</string>
 </dict>
 </plist>

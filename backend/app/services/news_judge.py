@@ -104,6 +104,11 @@ def market_context(sym: str, f: dict) -> dict:
 
 def _fund_block(fd: dict) -> str:
     if not fd or fd.get("error"):
+        if fd and fd.get("sa_day"):
+            pt = fd.get("sa_pt_upside_pct")
+            return (f"(yfinance 基本面缺失) stockanalysis 快照({fd['sa_day']}): 评级 {fd.get('sa_rating') or '—'} "
+                    f"({fd.get('sa_analysts') or '—'} 家), 目标价空间 {'—' if pt is None else f'{pt:+.0f}%'}, "
+                    f"RS 评分 {fd.get('sa_rs_rating') or '—'}")
         return "(基本面数据缺失)"
     def g(k, pct=True):
         v = fd.get(k)
@@ -111,7 +116,12 @@ def _fund_block(fd: dict) -> str:
     return (f"营收同比 {g('rev_growth')}, 盈利同比 {g('earnings_growth')}, 毛利率 {g('gross_margin')}, "
             f"自由现金流 {'正' if (fd.get('free_cashflow') or 0) > 0 else '负/缺'}, 股本稀释(年) {g('dilution_yoy')}, "
             f"分析师 {g('n_analysts', False)} 位 均值评级 {g('rec_mean', False)} (1=强买 5=卖), "
-            f"目标价均值 {g('target_mean', False)}, 90 天升级 {g('upgrades_90d', False)} / 降级 {g('downgrades_90d', False)}")
+            f"目标价均值 {g('target_mean', False)}, 90 天升级 {g('upgrades_90d', False)} / 降级 {g('downgrades_90d', False)}"
+            + (f"; stockanalysis 快照({fd.get('sa_day')}): 评级 {fd.get('sa_rating') or '—'} "
+               f"({fd.get('sa_analysts') or '—'} 家), 目标价空间 "
+               f"{'—' if fd.get('sa_pt_upside_pct') is None else f'{fd['sa_pt_upside_pct']:+.0f}%'}, "
+               f"RS 评分 {fd.get('sa_rs_rating') or '—'} (1-99, 越高越强)"
+               if fd.get("sa_day") else ""))
 
 
 def _prompt(sym: str, f: dict, snippets: list[str], ctx: dict | None = None) -> str:

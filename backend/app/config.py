@@ -117,6 +117,8 @@ LLM_MODEL = _str("LLM_MODEL", "qwen4")
 LLM_TIMEOUT = _num("LLM_TIMEOUT", 120)
 LLM_DISABLE_THINKING = _flag("LLM_DISABLE_THINKING", True)  # Qwen 类思考模型: 关思考, 否则 token 全耗在推理上
 # 新闻研判 (观察名单) 单独开思考: 推理过程丢弃, 只取最终 JSON 口径
+# 用户每日 stockanalysis.com 快照 (data_YYYYMMDD.csv) 目录; 空 = 不接入
+SA_DAILY_DIR = os.path.expanduser(os.getenv("SA_DAILY_DIR", "~/sa_daily/history"))
 LLM_JUDGE_THINKING = _flag("LLM_JUDGE_THINKING", False)
 LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "high")  # 服务端支持则生效; Qwen 模板无档位时靠 token 预算
 LLM_JUDGE_MAX_TOKENS = _int("LLM_JUDGE_MAX_TOKENS", 6000)  # 思考+输出总预算

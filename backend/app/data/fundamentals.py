@@ -138,4 +138,11 @@ def fetch_many(symbols: list[str], gap: float = 1.5, max_seconds: float | None =
             f = get(sym)
         out[sym] = f
         time.sleep(gap)
+    # 用户每日 stockanalysis 快照补分析师字段 (不写回缓存, 每次按最新快照补)
+    try:
+        from . import sa_snapshots
+
+        out = {s: sa_snapshots.enrich(f, s) for s, f in out.items()}
+    except Exception:  # noqa: BLE001
+        log.warning("sa enrich failed", exc_info=True)
     return out

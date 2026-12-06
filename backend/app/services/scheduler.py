@@ -68,6 +68,12 @@ def job_premarket() -> dict:
     if not _is_trading_day():
         return {"skipped": "非交易日"}
     day = bars.today_str()
+    try:  # 用户每日 stockanalysis 快照入库 (失败不影响主作业)
+        from ..data import sa_snapshots
+
+        sa_snapshots.ingest()
+    except Exception:  # noqa: BLE001
+        log.warning("sa snapshot ingest failed", exc_info=True)
     bl = universe.blacklist()
     syms = [s for s in dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
                                       *universe.HIGH_VOL_SEED, *universe.THEME_ETFS,
