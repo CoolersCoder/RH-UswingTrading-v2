@@ -168,6 +168,8 @@ def _time_stop_backstop(broker, day: str) -> dict:
     late_today = (now_et.hour, now_et.minute) >= (15, 45)
     closed = []
     for pos in store.open_positions():
+        if executor.time_stop_exempt(pos):
+            continue
         due = pos.get("time_stop_date") or "9999"
         if due < day or (due == day and late_today):
             try:
@@ -319,6 +321,8 @@ def _exit_reason(pos: dict, sells: list[dict]) -> str:
     if pos.get("exit_reason") in ("time_stop", "manual"):
         base = pos["exit_reason"]
         return f"t1_then_{base}" if stage >= 1 and base == "time_stop" else base
+    if "trail" in roles and stage >= 1:
+        return "t1_then_trail"  # 移动止损出场 (赢家跑完)
     if any(r.endswith("_stop") for r in roles):
         return "t1_then_stop" if stage >= 1 else "stop"
     if "ocoB" in roles or "ocoB1" in roles:

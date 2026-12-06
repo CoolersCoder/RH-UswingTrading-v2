@@ -69,14 +69,19 @@ def create_position(*, symbol: str, qty: float, avg_entry_price: float, plan_id:
                     stop: float, target1: float, target2: float, opened_date: str,
                     time_stop_date: str, entry_features: dict, account_number: str) -> int:
     key = f"v2-{symbol.upper()}-{plan_id}"
+    from .. import config
+
+    # 出场方式在开仓时定死 (切换开关不影响已开仓位): trail = T1 后移动止损, fixed = 固定 T2
+    exit_mode = "trail" if config.TRAIL_ATR_AFTER_T1 > 0 else "fixed"
+    trail_k = float(config.TRAIL_ATR_AFTER_T1) if exit_mode == "trail" else 0.0  # k 也随仓定死
     cur = db.execute(
         "INSERT OR IGNORE INTO positions (position_key, symbol, qty, qty_opened, avg_entry_price, "
         "status, plan_id, mgmt_stage, stop_current, target1, target2, opened_date, time_stop_date, "
-        "entry_features, account_number, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, 'open', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "entry_features, account_number, exit_mode, trail_k, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, 'open', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (key, symbol.upper(), qty, qty, avg_entry_price, plan_id, stop, target1, target2,
          opened_date, time_stop_date, json.dumps(entry_features, ensure_ascii=False),
-         account_number, time.time()),
+         account_number, exit_mode, trail_k, time.time()),
     )
     # INSERT 被忽略 (position_key 冲突) 时 lastrowid 是连接级残留值, 可能指向
     # 别的表的行 —— 只有 rowcount==1 代表真的插入了新行, 否则按 key 回查。

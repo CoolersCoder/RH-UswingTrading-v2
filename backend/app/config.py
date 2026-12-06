@@ -124,6 +124,7 @@ POOL_MIN_PRICE = _num("POOL_MIN_PRICE", 10)
 POOL_MIN_DOLLAR_VOL = _num("POOL_MIN_DOLLAR_VOL", 100e6)  # 20 日均成交额门槛 (2026-12 按「好公司做波动」改 $100M)
 POOL_MIN_ATR_PCT = _num("POOL_MIN_ATR_PCT", 0.03)  # ATR14/close 门槛
 NEWS_JUDGE_ENABLED = _flag("NEWS_JUDGE_ENABLED", True)
+TRAIL_ATR_AFTER_T1 = _num("TRAIL_ATR_AFTER_T1", 0)  # >0: T1 后取消 T2, 余仓按 最高价-k×ATR 移动止损且不受时间止损; 0 = 固定 T2
 TIER2_N = _int("TIER2_N", 10)  # 第二级「可买可不买」最多列几只 (超出每日新开上限的合格候选)
 REQUIRE_TREND = _flag("REQUIRE_TREND", True)  # 形态的趋势前提 (回踩/突破要 价>50>200, 超跌要 >200MA); false = 去掉
 MIN_ATR_PCT = _num("MIN_ATR_PCT", 0)  # 主策略 ATR14/close 下限; 0 = 不限

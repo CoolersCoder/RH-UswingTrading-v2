@@ -13,4 +13,5 @@ def _pin_strategy_flags(monkeypatch):
     monkeypatch.setattr(config, "MIN_SHARE_VOL", 0)
     monkeypatch.setattr(config, "MIN_ATR_PCT", 0)
     monkeypatch.setattr(config, "REQUIRE_TREND", True)
+    monkeypatch.setattr(config, "TRAIL_ATR_AFTER_T1", 0)
     monkeypatch.setattr(config, "SECTOR_TOP_K", 3)

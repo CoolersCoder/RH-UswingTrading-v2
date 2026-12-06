@@ -80,6 +80,12 @@ def job_premarket() -> dict:
             log.info("premarket: most_actives 新增 %s", new)
     except Exception as exc:  # noqa: BLE001
         log.warning("most_actives step failed: %s", exc)
+    try:  # trail 余仓上移止损 (用刚抓到的昨日 K 线)
+        tr = executor_mod.trail_sweep(day)
+        if tr.get("moved"):
+            log.info("premarket: trail stops moved %s", tr["moved"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("trail sweep failed: %s", exc)
     earnings.refresh()  # 财报日历 (fail-open, 旧缓存兜底)
     earnings.alert_if_stale()
     snap = regime.snapshot_today()

@@ -54,7 +54,11 @@ def place_initial_ladder(broker: Broker, pos: dict) -> None:
 
 
 def promote_to_breakeven(broker: Broker, pos: dict) -> None:
-    """T1 成交 → stage 1: 撤跑者腿 OCO-B, 重挂止损=保本价的 OCO-B'。幂等可重入。"""
+    """T1 成交 → stage 1: 撤跑者腿 OCO-B, 重挂止损=保本价的 OCO-B'。幂等可重入。
+    exit_mode=trail 时改挂纯止损单 (无 T2 限价腿), 之后由 ratchet_trail 每日上移。"""
+    if (pos.get("exit_mode") or "fixed") == "trail":
+        _promote_to_trail(broker, pos)
+        return
     pos_id = pos["id"]
     new_cid = coid("ocoB1", pos_id)
     if store.order_by_client_id(new_cid):
@@ -77,6 +81,69 @@ def promote_to_breakeven(broker: Broker, pos: dict) -> None:
     _record_oco(resp, new_cid, pos_id, "ocoB1", runner_qty, pos["target2"], breakeven)
     store.update_position(pos_id, mgmt_stage=1, stop_current=breakeven)
     log.info("pos %s %s: stage 1, runner stop -> breakeven %.2f", pos_id, pos["symbol"], breakeven)
+
+
+def _promote_to_trail(broker: Broker, pos: dict) -> None:
+    """trail 模式的 T1 迁移: 撤 OCO-B, 余仓挂 GTC 纯止损 @ 保本价 (role=trail)。幂等可重入。"""
+    pos_id = pos["id"]
+    cid = coid("trail", pos_id)
+    breakeven = pos["avg_entry_price"]
+    if store.order_by_client_id(cid):
+        store.update_position(pos_id, mgmt_stage=1,
+                              stop_current=max(pos.get("stop_current") or 0, breakeven))
+        return
+    old = store.order_by_client_id(coid("ocoB", pos_id))
+    if old and old["broker_order_id"]:
+        broker.cancel_order(old["broker_order_id"])
+        store.update_order_status(old["broker_order_id"], "canceled")
+    runner_qty = _runner_qty(pos)
+    if runner_qty < 1:
+        store.update_position(pos_id, mgmt_stage=1)
+        return
+    resp = broker.place_order(symbol=pos["symbol"], qty=runner_qty, side="sell", order_type="stop",
+                              tif="gtc", stop_price=breakeven, client_order_id=cid)
+    from ..data import bars as _bars
+
+    store.update_position(pos_id, t1_date=_bars.today_str())
+    store.record_order(client_order_id=cid, broker_order_id=resp.get("id", ""), symbol=pos["symbol"],
+                       side="sell", type_="stop", tif="gtc", qty=runner_qty, role="trail",
+                       position_id=pos_id, stop_price=breakeven, status=resp.get("status", "new"))
+    store.update_position(pos_id, mgmt_stage=1, stop_current=breakeven)
+    log.info("pos %s %s: stage 1 (trail), runner stop -> breakeven %.2f", pos_id, pos["symbol"], breakeven)
+
+
+def trail_stop_level(highs, atr: float, k: float) -> float | None:
+    """移动止损价 = 持仓以来最高价 - k × ATR14 (用已收盘 K 线, 次日生效, 与回测同口径)。"""
+    if atr is None or atr != atr or atr <= 0 or not len(highs):
+        return None
+    return float(max(highs)) - k * float(atr)
+
+
+def ratchet_trail(broker: Broker, pos: dict, new_stop: float) -> bool:
+    """把 trail 余仓的止损上移到 new_stop (只升不降)。用 PATCH 改单, 不先撤后挂。
+    返回 True 表示改了。找不到活动的 trail 止损单时不动 (由 heal_missing_ladder 补挂)。"""
+    cur = float(pos.get("stop_current") or 0)
+    if new_stop is None or new_stop <= cur + 0.01:
+        return False
+    active = [o for o in store.orders_for_position(pos["id"], active_only=True)
+              if o["side"] == "sell" and (o["role"] or "").startswith(("trail", "heal"))
+              and o["type"] == "stop"]
+    if not active:
+        log.warning("pos %s %s: 无活动 trail 止损单, 跳过上移 (等自愈补挂)", pos["id"], pos["symbol"])
+        return False
+    o = active[-1]
+    n = sum(1 for x in store.orders_for_position(pos["id"]) if (x["role"] or "") == "trail")
+    new_cid = f"{coid('trail', pos['id'])}-r{n}"
+    resp = broker.replace_stop(o["broker_order_id"], new_stop, client_order_id=new_cid)
+    store.update_order_status(o["broker_order_id"], "replaced")
+    store.record_order(client_order_id=resp.get("client_order_id") or new_cid,
+                       broker_order_id=resp.get("id", ""),
+                       symbol=pos["symbol"], side="sell", type_="stop", tif="gtc", qty=o["qty"],
+                       role="trail", position_id=pos["id"], stop_price=round(new_stop, 2),
+                       status=resp.get("status", "new"))
+    store.update_position(pos["id"], stop_current=round(new_stop, 2))
+    log.info("pos %s %s: trail stop %.2f -> %.2f", pos["id"], pos["symbol"], cur, new_stop)
+    return True
 
 
 def covered_shares(live_rows: list[dict]) -> float:
@@ -132,6 +199,18 @@ def heal_missing_ladder(broker: Broker, pos: dict, broker_qty: float) -> bool:
     stage = int(pos["mgmt_stage"] or 0)
     stop = pos["avg_entry_price"] if stage >= 1 else pos["stop_current"]
     cid = coid(f"heal{stage}", pos_id) + f"-{int(broker_qty)}"
+    if stage >= 1 and (pos.get("exit_mode") or "fixed") == "trail":
+        # trail 余仓: 补挂纯止损 @ 当前移动止损价 —— 绝不把 T2 上限挂回去
+        stop = max(float(pos.get("stop_current") or 0), float(pos["avg_entry_price"] or 0))
+        if not store.order_by_client_id(cid):
+            resp = broker.place_order(symbol=pos["symbol"], qty=naked_qty, side="sell",
+                                      order_type="stop", tif="gtc", stop_price=stop,
+                                      client_order_id=cid)
+            store.record_order(client_order_id=cid, broker_order_id=resp.get("id", ""),
+                               symbol=pos["symbol"], side="sell", type_="stop", tif="gtc",
+                               qty=naked_qty, role="trail", position_id=pos_id, stop_price=stop,
+                               status=resp.get("status", "new"))
+        return True
     if not store.order_by_client_id(cid):
         resp = broker.place_oco_sell(symbol=pos["symbol"], qty=naked_qty,
                                      limit_price=pos["target2"], stop_price=stop,

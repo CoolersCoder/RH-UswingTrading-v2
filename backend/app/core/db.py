@@ -81,6 +81,9 @@ _SCHEMA = {
             exit_reason     TEXT,
             account_number  TEXT,
             closed_date     TEXT,
+            exit_mode       TEXT    NOT NULL DEFAULT 'fixed',
+            trail_k         REAL    NOT NULL DEFAULT 0,
+            t1_date         TEXT,
             updated_at      REAL    NOT NULL DEFAULT 0
         )""",
     "orders": """

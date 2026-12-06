@@ -224,6 +224,16 @@ class Broker:
             payload["client_order_id"] = client_order_id
         return self._place_idempotent(payload, client_order_id, "oco")
 
+    def replace_stop(self, order_id: str, stop_price: float,
+                     client_order_id: Optional[str] = None) -> Dict[str, Any]:
+        """改单 (PATCH): 原地上移止损价 —— 不先撤后挂, 没有裸仓窗口。
+        Alpaca 返回替换后的新订单 (新 id), 原单状态变为 replaced。"""
+        self.assert_tradable_env()
+        body: Dict[str, Any] = {"stop_price": str(round(stop_price, 2))}
+        if client_order_id:
+            body["client_order_id"] = client_order_id
+        return self._req("PATCH", f"/v2/orders/{order_id}", json_body=body)
+
     def cancel_order(self, order_id: str) -> bool:
         """撤单 (幂等: 404 = 已不存在 = 成功)。"""
         try:

@@ -19,7 +19,7 @@ from .. import config
 from ..core import db, store
 from ..data import bars
 from ..strategy import sizing
-from . import risk
+from . import ladder, risk
 from .broker import BrokerError, get_broker
 
 log = logging.getLogger("swing2.executor")
@@ -211,6 +211,44 @@ def manual_close(pos_id: int, reason: str = "manual") -> dict:
     return {"position_id": pos_id, "symbol": pos["symbol"], "status": "closing"}
 
 
+def time_stop_exempt(pos: dict) -> bool:
+    """trail 模式且已过 T1 的余仓不受时间止损 (让赢家跑, 只靠移动止损出场; 回测 E2 口径)。"""
+    return (pos.get("exit_mode") or "fixed") == "trail" and int(pos.get("mgmt_stage") or 0) >= 1
+
+
+def trail_sweep(day: str | None = None) -> dict:
+    """盘前: trail 余仓按「持仓以来最高价 - k×ATR14」上移止损 (只升不降, PATCH 改单)。
+    用已收盘 K 线 (昨日), 与回测「收盘后算、次日生效」同口径。单仓失败不影响其它。"""
+    from ..strategy.indicators import atr as atr_fn
+
+    broker = get_broker()
+    if not broker.configured:
+        return {"moved": 0}
+    moved, errors = [], []
+    for pos in store.open_positions():
+        # k 用开仓时定死的值: 关掉开关只影响新仓, 已在跑的 trail 余仓照常上移 (否则止损冻结 + 豁免时停 = 搁浅)
+        k = float(pos.get("trail_k") or 0) or config.TRAIL_ATR_AFTER_T1
+        if not time_stop_exempt(pos) or k <= 0:
+            continue
+        try:
+            df = bars.read_df(pos["symbol"])
+            if df is None or len(df) < 20:
+                continue
+            # 与回测同口径: T1 当天收盘后才开始算, 次日起生效 —— 需有 T1 日之后的 K 线
+            last_bar = str(df.index[-1])[:10]
+            if pos.get("t1_date") and last_bar <= pos["t1_date"]:
+                continue
+            since = df[df.index >= (pos.get("opened_date") or "")]
+            a = atr_fn(df, 14).iloc[-1]
+            new = ladder.trail_stop_level(since["high"].tolist(), float(a), k)
+            if ladder.ratchet_trail(broker, pos, new):
+                moved.append(pos["symbol"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(pos["symbol"])
+            log.error("trail sweep %s failed: %s", pos["symbol"], exc)
+    return {"moved": moved, "errors": errors}
+
+
 def time_stop_sweep(day: str | None = None) -> dict:
     """15:50 ET: 到达时间止损日的持仓, 市价平余仓。"""
     day = day or bars.today_str()
@@ -219,6 +257,8 @@ def time_stop_sweep(day: str | None = None) -> dict:
         return {"closed": 0}
     closed = []
     for pos in store.open_positions():
+        if time_stop_exempt(pos):
+            continue
         if (pos.get("time_stop_date") or "9999") <= day:
             try:
                 manual_close(pos["id"], reason="time_stop")
