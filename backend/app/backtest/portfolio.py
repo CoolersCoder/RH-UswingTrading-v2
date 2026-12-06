@@ -37,6 +37,9 @@ class Position:
     exit_i: int = -1
     hh: float = 0.0  # V3 移动止损: T1 后的最高价
     limit_fill: bool = False  # 跳空回落限价成交 (成交发生在盘中, 当日高点在成交前不可信)
+    add_qty: int = 0  # 分批建仓: 待加仓股数 (0 = 无/已加)
+    add_px: float = 0.0
+    added: bool = False
 
 
 def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
@@ -111,14 +114,23 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
             shares = min(shares, max_by_weight, max_by_room, int(cash // e))
             if shares < 1:
                 continue
+            full = shares
+            add_qty = 0
+            if p.scale_in_frac:
+                # 分批: 先买 frac, 余量挂在 entry - k×ATR (须在止损上方); R 仍按满仓计划风险算, 与基线可比
+                first = max(1, int(full * p.scale_in_frac))
+                add_qty = full - first
+                shares = first
             notional = shares * e
             cash -= notional + notional * cost_rate
+            add_px = e - p.scale_in_atr * cand["atr"]
             open_pos.append(Position(
                 symbol=sym, sector=cand["sector"], setup=cand["setup"],
                 qty=shares, qty_left=shares, entry=e,
                 stop=e - risk_ps, t1=e + p.t1_r * risk_ps, t2=e + p.t2_r * risk_ps,
-                risk_ps=risk_ps, risk_dollars=shares * risk_ps, entry_i=i,
+                risk_ps=risk_ps, risk_dollars=full * risk_ps, entry_i=i,
                 limit_fill=limit_fill,
+                add_qty=add_qty if add_px > e - risk_ps else 0, add_px=add_px,
             ))
             entries_today += 1
         pending = []
@@ -158,6 +170,18 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
             # 限价回落成交当日: 全日 high 大概率在成交前 (开盘跳空处), 目标腿不可信,
             # 只查止损 (low 在限价下方 = 成交后继续跌, 时序一致) —— 好事不算坏事全算
             tgt_ok = not (pos.limit_fill and pos.entry_i == i)
+            # 分批建仓: 次日起, 未到 T1 前, 盘中触及加仓价 → 限价买入 (低开则按开盘价)。
+            # 保守时序: 同日既触加仓又触止损, 视为先加后止损 (坏事全算)。
+            if (pos.stage == 0 and pos.add_qty > 0 and not pos.added and i > pos.entry_i
+                    and lo <= pos.add_px):
+                px_add = min(o_now, pos.add_px) if not np.isnan(o_now) else pos.add_px
+                n_add = min(pos.add_qty, int(cash // (px_add * (1 + cost_rate))))
+                if n_add >= 1:
+                    cash -= n_add * px_add * (1 + cost_rate)
+                    pos.entry = (pos.entry * pos.qty_left + px_add * n_add) / (pos.qty_left + n_add)
+                    pos.qty += n_add
+                    pos.qty_left += n_add
+                pos.added = True
             if pos.stage == 0:
                 if lo <= pos.stop:
                     pos.realized += _sell(_stop_px(), pos.qty_left)

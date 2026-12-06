@@ -44,6 +44,8 @@ class BtParams:
     vp_filter: bool = False  # V1: 放量突破只在上方套牢盘 < 历史中位数时入场
     avwap_filter: bool = False  # V2: 价格在锚定 VWAP (跳空放量事件日起) 下方的候选剔除
     time_stop_after_t1: bool = True  # False = 已到 T1 的余仓不受时间止损 (让赢家跑, 只靠移动止损出场)
+    scale_in_frac: float | None = None  # 分批建仓: 首仓比例 (None=一次买满); 余量在跌 scale_in_atr×ATR 时限价加仓, 止损不动, 总风险不超一次买满
+    scale_in_atr: float = 1.0
     trail_atr_after_t1: float | None = None  # V3: T1 后取消 T2, 改 k×ATR 移动止损 (None=关)
     min_atr_pct: float | None = None  # 高波动池: ATR14/close ≥ 此值才入选 (None=不过滤; 2026-12 重构)
     rank_by: str = "score"  # 'score' = setup 强度 | 'rs' = 相对强度动量 (v1 验证的排序)

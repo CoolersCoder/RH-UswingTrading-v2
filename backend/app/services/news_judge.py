@@ -68,14 +68,80 @@ _SYSTEM = (
 )
 
 
-def _prompt(sym: str, f: dict, snippets: list[str]) -> str:
+DROP_CAUSES = ("market", "sector", "noise", "fundamental", "none")
+
+# 行业 → 板块 ETF (bars 表里有的); 半导体单独用 SMH
+_SECTOR_ETF = {
+    "Technology": "XLK", "Information Technology": "XLK", "Financial Services": "XLF", "Financials": "XLF",
+    "Energy": "XLE", "Healthcare": "XLV", "Health Care": "XLV", "Consumer Cyclical": "XLY",
+    "Consumer Discretionary": "XLY", "Industrials": "XLI", "Utilities": "XLU",
+}
+
+
+def _pct(v, nd: int = 1) -> str:
+    return "—" if v is None else f"{v * 100:+.{nd}f}%"
+
+
+def _ret(sym: str, n: int) -> float | None:
+    try:
+        df = bars.read_df(sym).tail(n + 1)
+        if len(df) < n + 1:
+            return None
+        return float(df["close"].iloc[-1] / df["close"].iloc[-1 - n] - 1)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def market_context(sym: str, f: dict) -> dict:
+    """同日大盘/板块对照: 区分「跟着市场跌」还是「自己出事」。"""
+    fd = f.get("fundamentals") or {}
+    etf = "SMH" if "semiconductor" in (fd.get("industry") or "").lower() else \
+        _SECTOR_ETF.get(fd.get("sector") or f.get("sector") or "")
+    return {"stock_1d": f.get("chg_1d") if f.get("chg_1d") is not None else _ret(sym, 1),
+            "stock_5d": _ret(sym, 5), "spy_1d": _ret("SPY", 1), "spy_5d": _ret("SPY", 5),
+            "etf": etf, "etf_1d": _ret(etf, 1) if etf else None, "etf_5d": _ret(etf, 5) if etf else None}
+
+
+def _fund_block(fd: dict) -> str:
+    if not fd or fd.get("error"):
+        return "(基本面数据缺失)"
+    def g(k, pct=True):
+        v = fd.get(k)
+        return "—" if v is None else (f"{v * 100:.0f}%" if pct else f"{v}")
+    return (f"营收同比 {g('rev_growth')}, 盈利同比 {g('earnings_growth')}, 毛利率 {g('gross_margin')}, "
+            f"自由现金流 {'正' if (fd.get('free_cashflow') or 0) > 0 else '负/缺'}, 股本稀释(年) {g('dilution_yoy')}, "
+            f"分析师 {g('n_analysts', False)} 位 均值评级 {g('rec_mean', False)} (1=强买 5=卖), "
+            f"目标价均值 {g('target_mean', False)}, 90 天升级 {g('upgrades_90d', False)} / 降级 {g('downgrades_90d', False)}")
+
+
+def _prompt(sym: str, f: dict, snippets: list[str], ctx: dict | None = None) -> str:
+    ctx = ctx or {}
     tech = (f"现价 {f.get('close')}, 昨日涨跌 {((f.get('chg_1d') or 0) * 100):+.1f}%, "
             f"ATR% {((f.get('atr_pct') or 0) * 100):.1f}, 21日相对SPY {((f.get('rs21') or 0) * 100):+.1f}%, "
             f"距52周高 {((f.get('pct_from_52w_high') or 0) * 100):.1f}%")
-    block = "\n".join(snippets) if snippets else "(近 48 小时未检索到新闻)"
+    mk = ctx.get("market") or {}
+    market = (f"本股 1日 {_pct(mk.get('stock_1d'))} / 5日 {_pct(mk.get('stock_5d'))}; "
+              f"SPY 1日 {_pct(mk.get('spy_1d'))} / 5日 {_pct(mk.get('spy_5d'))}; "
+              + (f"板块 {mk['etf']} 1日 {_pct(mk.get('etf_1d'))} / 5日 {_pct(mk.get('etf_5d'))}"
+                 if mk.get("etf") else "板块 ETF 无对照"))
+    block = "\n".join(snippets) if snippets else "(近 7 天未检索到新闻)"
+    fil = ctx.get("filings") or []
+    fil_block = "\n".join(f"- {r['date']} {r['form']} {r['desc']}" for r in fil) or "(近 10 天无重要公告)"
+    full = ctx.get("fulltext") or []
+    full_block = "\n\n".join(f"《{t}》{x}" for t, x in full) or "(未取到正文)"
+    dropped = ctx.get("lawfirm_dropped") or 0
     return (
-        f"标的: {sym}\n技术面: {tech}\n近 48 小时新闻片段 (新→旧):\n{block}\n\n"
+        f"标的: {sym}\n技术面: {tech}\n大盘/板块对照: {market}\n"
+        f"基本面快照: {_fund_block(f.get('fundamentals') or {})}\n"
+        f"SEC 正式公告 (近 10 天, 已确定的事实):\n{fil_block}\n"
+        f"近 7 天新闻片段 (新→旧; [观点] = 评论/推广文章, 证据力弱"
+        + (f"; 已剔除 {dropped} 条律所集体诉讼招揽广告" if dropped else "") + f"):\n{block}\n"
+        f"重点新闻正文节选:\n{full_block}\n\n"
+        "判断要点: 先用大盘/板块对照扣掉系统性部分, 再看剩余的个股走势有没有正式公告或可靠报道支撑;\n"
+        "只有观点文章、律所广告、无来源传闻 = 噪音; 有正式公告/业绩/指引/监管/重大合同变化 = 基本面。\n"
         "请输出 JSON, 字段:\n"
+        f'  "drop_cause": 近期走势 (尤其下跌) 的主因, 取值之一 {DROP_CAUSES} (none = 没有明显异动)\n'
+        '  "cause_evidence": 支撑 drop_cause 的具体证据 (引用上面的哪条公告/新闻/对照数字, ≤80字)\n'
         f'  "event_type": 最主要的一个事件, 取值之一 {EVENT_TYPES}\n'
         '    (analyst_downgrade/upgrade 仅指评级本身变动, 如 买入→持有; 只调目标价、评级不变的填 price_target_change)\n'
         '  "materiality": 0-3 整数 (0=无实质新闻, 1=一般, 2=重要, 3=重大/改变基本面)\n'
@@ -124,15 +190,42 @@ def rule_veto(j: dict) -> tuple[bool, str | None]:
     return False, None
 
 
+_judge_deadline: float | None = None  # run_watchlist 设置; 超时后余下标的退回不思考
+
+
+def build_context(sym: str, f: dict, rows: list[dict]) -> tuple[list[dict], dict]:
+    """研判输入: 清洗新闻 (去律所广告/标观点) + 前 3 条非观点正文 + SEC 公告 + 大盘板块对照。"""
+    from ..data import filings
+
+    kept, dropped = news.clean_rows(rows)
+    full = []
+    for r in [r for r in kept if not r.get("opinion")][:3]:
+        t = news.article_text(r.get("url", ""))
+        if t:
+            full.append((r.get("title", ""), t))
+    ctx = {"market": market_context(sym, f), "filings": filings.recent(sym, days=10),
+           "fulltext": full, "lawfirm_dropped": dropped}
+    return kept, ctx
+
+
 def judge_symbol(sym: str, f: dict) -> dict:
-    """单只: 检索 → LLM → 规则否决。LLM/新闻失败时返回 judgment=None (不否决, fail-open 只用于观察)。"""
+    """单只: 检索 → 清洗/补充上下文 → LLM (可开思考, 推理丢弃) → 规则否决。
+    LLM/新闻失败时返回 judgment=None (不否决, fail-open 只用于观察)。"""
     # 带公司名检索: 只用代码会搜歪 (HOOD→Fort Hood, AG→各种 AG 后缀公司, U→泛文)
     name = ((f.get("fundamentals") or {}).get("name") or "").split(",")[0].replace(" Inc.", "").strip()
-    rows = news.search(f"{name} {sym} stock" if name else f"{sym} stock", days=2, max_results=8)
-    snippets = news.as_snippets(rows)
-    j = ai.chat_json(_prompt(sym, f, snippets), system=_SYSTEM) if config.ai_enabled() else None
+    rows = news.search(f"{name} {sym} stock" if name else f"{sym} stock", days=7, max_results=12)
+    rows, ctx = build_context(sym, f, rows)
+    snippets = [("[观点] " if r.get("opinion") else "") + s for r, s in zip(rows, news.as_snippets(rows))]
+    think = config.LLM_JUDGE_THINKING and (_judge_deadline is None or time.time() < _judge_deadline)
+    j = ai.chat_json(_prompt(sym, f, snippets, ctx), system=_SYSTEM, thinking=think) \
+        if config.ai_enabled() else None
     if j is not None and j.get("event_type") not in EVENT_TYPES:
         j["event_type"] = "other"
+    if j is not None and j.get("drop_cause") not in DROP_CAUSES:
+        j["drop_cause"] = None
+    if j is not None:
+        j["_inputs"] = {"news": len(rows), "lawfirm_dropped": ctx["lawfirm_dropped"],
+                        "fulltext": len(ctx["fulltext"]), "filings": len(ctx["filings"])}
     veto, reason = rule_veto(j) if j else (False, None)
     return {"headlines": rows, "judgment": j, "veto": veto, "veto_reason": reason}
 
@@ -179,7 +272,8 @@ def _save(day, signal_date, rank, symbol, sector, score, close, features, res) -
          json.dumps(res["judgment"], ensure_ascii=False) if res["judgment"] else None,
          j.get("event_type"), j.get("materiality"), j.get("sentiment"),
          1 if res["veto"] else 0, res["veto_reason"],
-         config.LLM_MODEL if res["judgment"] else None, time.time()),
+         (config.LLM_MODEL + ("+think" if j.get("_thinking") else "")) if res["judgment"] else None,
+         time.time()),
     )
 
 
@@ -212,8 +306,10 @@ def _catalyst_channel(day, signal_date, stats, lv, funds) -> list[dict]:
 def run_watchlist(day: str | None = None, all_bars: dict[str, pd.DataFrame] | None = None,
                   judge: bool | None = None) -> dict:
     """生成当日观察名单并落库 (幂等: 同日同标的覆盖更新)。"""
+    global _judge_deadline
     day = day or bars.today_str()
     judge = config.NEWS_JUDGE_ENABLED if judge is None else judge
+    _judge_deadline = time.time() + config.LLM_JUDGE_BUDGET_S
     if all_bars is None:
         cutoff = (pd.Timestamp.now() - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
         all_bars = bars.read_all(start=cutoff)
@@ -301,7 +397,7 @@ def evaluate_pending(max_age_days: int = 30) -> int:
 
 def scorecard() -> dict:
     """按事件类型 / 否决与否 统计前向 5 日超额收益 —— 「AI 研判到底有没有用」的唯一依据。"""
-    rows = db.query("SELECT event_type, veto, ret_5d, spy_ret_5d FROM watchlist "
+    rows = db.query("SELECT event_type, veto, ret_5d, spy_ret_5d, judgment_json, llm_model FROM watchlist "
                     "WHERE ret_5d IS NOT NULL")
     def agg(group):
         ex = [g["ret_5d"] - (g["spy_ret_5d"] or 0) for g in group]
@@ -310,12 +406,22 @@ def scorecard() -> dict:
         return {"n": len(ex), "avg_excess_5d_pct": round(sum(ex) / len(ex) * 100, 2),
                 "hit_rate_pct": round(sum(1 for e in ex if e > 0) / len(ex) * 100, 1)}
     by_event: dict[str, list] = {}
+    by_cause: dict[str, list] = {}
     for r in rows:
         by_event.setdefault(r["event_type"] or "unjudged", []).append(r)
+        # 下跌主因: 只统计升级后 (思考模式 + 完整输入) 的判断, 旧口径不混入
+        if (r["llm_model"] or "").endswith("+think") and r["judgment_json"]:
+            try:
+                c = json.loads(r["judgment_json"]).get("drop_cause")
+            except json.JSONDecodeError:
+                c = None
+            if c:
+                by_cause.setdefault(c, []).append(r)
     return {
         "total_evaluated": len(rows),
         "vetoed": agg([r for r in rows if r["veto"]]),
         "passed": agg([r for r in rows if not r["veto"]]),
         "by_event_type": {k: agg(v) for k, v in sorted(by_event.items())},
+        "by_drop_cause": {k: agg(v) for k, v in sorted(by_cause.items())},
         "note": "样本 < 50 时任何差异都不可信; 至少攒 1-2 个月再下结论。",
     }

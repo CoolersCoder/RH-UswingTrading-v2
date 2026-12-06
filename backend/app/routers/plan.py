@@ -143,6 +143,7 @@ def tiers() -> dict:
         t3.append({"symbol": it["symbol"], "name": fd.get("name"), "industry": fd.get("industry"),
                    "close": it.get("close"), "atr_pct": f.get("atr_pct"), "avgvol20_m": f.get("avgvol20_m"),
                    "rev_growth": fd.get("rev_growth"), "summary": j.get("summary_zh"),
+                   "drop_cause": j.get("drop_cause"), "cause_evidence": j.get("cause_evidence"),
                    "veto": it.get("veto", False), "veto_reason": it.get("veto_reason"),
                    "catalyst": it.get("catalyst"), "chg_1d": f.get("chg_1d")})
     return {"day": day, "preview": preview, "max_new": config.MAX_NEW_ENTRIES_PER_DAY,

@@ -165,6 +165,28 @@ def main() -> None:
         print(json.dumps(out, indent=2, ensure_ascii=False))
         db.set_kv("bt_exits_oos", out)
 
+    elif mode == "scalein":
+        # 2026-12-06 预注册 (只跑一次): 分批建仓。基线 = 实盘现行 (含已上线的 E2 移动止损)。
+        # 决策变体 = S1 (首仓 60%, 跌 1×ATR 加 40%, 止损不动)。S2/S3 只作敏感性参考, 不参与决策。
+        # 采用规则: S1 在 ≥4/5 窗口期望值 (R, 按满仓计划风险) 高于基线, 且 ≥4/5 窗口最大回撤不高于基线。
+        # 外加 2026-07-01 起样本外窗口如实报告。AI 新闻「噪音/基本面」过滤无历史数据, 无法回测。
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03, require_trend=False,
+                    allowed_setups=("pullback_ma", "breakout_volume", "oversold_snapback"),
+                    t1_r=0.75, t2_r=2.0, time_stop_days=5, max_new_per_day=5,
+                    trail_atr_after_t1=2.0, time_stop_after_t1=False)
+        pre = _pre(BtParams(**base))
+        variants = {
+            "S0_base_full": {},
+            "S1_60_40_at1atr": {"scale_in_frac": 0.6, "scale_in_atr": 1.0},
+            "S2_50_50_at1atr": {"scale_in_frac": 0.5, "scale_in_atr": 1.0},
+            "S3_60_40_at075atr": {"scale_in_frac": 0.6, "scale_in_atr": 0.75},
+        }
+        out = {k: walk_forward(pre, BtParams(**base, **v), WINDOWS) for k, v in variants.items()}
+        out["oos"] = {k: walk_forward(pre, BtParams(**base, **variants[k]), [("2026-07-01", "2026-12-05")])
+                      for k in ("S0_base_full", "S1_60_40_at1atr")}
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_scalein", out)
+
     elif mode == "gate":
         p = BtParams()
         pre = _pre(p)

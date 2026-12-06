@@ -130,3 +130,28 @@ def test_risk_off_blocks_entry():
     pre.regime_state[:] = 2  # 全程 risk_off
     r = run_portfolio(pre, _params())
     assert r["trades"] == 0
+
+
+# ---- 分批建仓 (2026-12-06): 首仓 60%, 跌 1×ATR 加 40%, 止损不动 ----
+
+def test_scale_in_add_then_stop_loses_no_more_than_full():
+    path = _flat(211)
+    path += [(100, 100.2, 99.5, 99.8)]     # i=211 入场 @100, 加仓价 99, stop 98.5
+    path += [(99.8, 99.9, 98.0, 98.2)]     # i=212: 先触 99 加仓, 再触 98.5 止损
+    path += _flat(20, 98.2)
+    full = run_portfolio(FakePre(path, 210), _params())
+    si = run_portfolio(FakePre(path, 210), _params(scale_in_frac=0.6, scale_in_atr=1.0))
+    assert full["expectancy_r"] == -1.0 or abs(full["expectancy_r"] + 1.0) < 1e-6
+    # 摊低成本后整体亏损 < 一次买满 (总风险不超预算)
+    assert -1.0 < si["expectancy_r"] < 0
+
+
+def test_scale_in_no_dip_keeps_partial_size():
+    path = _flat(211)
+    path += [(100, 100.5, 99.8, 100.2)]
+    path += [(100.2, 101.6, 100.0, 101.4)]  # T1
+    path += [(101.4, 103.2, 100.9, 103.0)]  # T2
+    path += _flat(20, 103.0)
+    si = run_portfolio(FakePre(path, 210), _params(scale_in_frac=0.6, scale_in_atr=1.0))
+    # 没回落就不加: 只拿 60% 仓位赚 1.5R 计划 → 按满仓风险约 0.9R
+    assert abs(si["expectancy_r"] - 0.9) < 0.02

@@ -34,12 +34,28 @@ def _endpoint() -> tuple[str, dict, str, dict] | None:
     return None
 
 
+def strip_reasoning(text: str) -> str:
+    """只留最终口径: 去掉 <think>…</think>; 模板只吐了闭合标签时取其后的部分。"""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    return text.strip()
+
+
 def _chat(prompt: str, max_tokens: int = 900, system: str | None = None,
-          temperature: float = 0.3) -> str | None:
+          temperature: float = 0.3, thinking: bool = False) -> str | None:
+    """thinking=True: 开思考 (effort 按配置), 推理内容 (reasoning_content / <think>) 一律丢弃,
+    只返回最终回答; 预算耗尽没写出最终回答时返回 None (由调用方降级)。"""
     ep = _endpoint()
     if ep is None:
         return None
     url, headers, model, extra = ep
+    timeout = config.LLM_TIMEOUT
+    if thinking and config.LLM_BASE_URL:
+        extra = {"chat_template_kwargs": {"enable_thinking": True},
+                 "reasoning_effort": config.LLM_REASONING_EFFORT}
+        temperature = max(temperature, 0.6)  # Qwen 思考模式官方建议 0.6, 过低易复读循环
+        timeout = config.LLM_THINK_TIMEOUT
     messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
     try:
@@ -47,23 +63,36 @@ def _chat(prompt: str, max_tokens: int = 900, system: str | None = None,
             url, headers=headers,
             json={"model": model, "max_tokens": max_tokens, "temperature": temperature,
                   "messages": messages, **extra},
-            timeout=config.LLM_TIMEOUT,
+            timeout=timeout,
         )
         resp.raise_for_status()
-        msg = resp.json()["choices"][0]["message"]
-        text = (msg.get("content") or "").strip()
-        # 思考模型兜底: 若服务端没理会关思考开关, 剥掉 <think> 块
-        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+        choice = resp.json()["choices"][0]
+        # 只取 content; reasoning_content (思考过程) 从不使用
+        text = strip_reasoning(choice["message"].get("content") or "")
+        if not text and choice.get("finish_reason") == "length":
+            log.warning("llm: token 预算在思考阶段耗尽, 无最终回答 (max_tokens=%s)", max_tokens)
         return text or None
     except Exception as exc:  # noqa: BLE001 — AI 失败绝不影响交易
         log.error("llm chat failed (%s): %s", url, exc)
         return None
 
 
-def chat_json(prompt: str, system: str | None = None, max_tokens: int = 700) -> dict | None:
+def chat_json(prompt: str, system: str | None = None, max_tokens: int = 700,
+              thinking: bool = False) -> dict | None:
+    """thinking=True 先用思考模式; 失败/无最终口径/JSON 解析不了 → 退回不思考再试一次。"""
+    if thinking:
+        j = _chat_json_once(prompt, system, max(max_tokens, config.LLM_JUDGE_MAX_TOKENS), True)
+        if j is not None:
+            j["_thinking"] = True
+            return j
+        log.warning("llm: 思考模式未得到有效 JSON, 退回不思考")
+    return _chat_json_once(prompt, system, max_tokens, False)
+
+
+def _chat_json_once(prompt: str, system: str | None, max_tokens: int, thinking: bool) -> dict | None:
     """要求模型只输出一个 JSON 对象; 容忍 ```json 围栏和前后废话。解析失败返回 None。"""
     prompt = prompt + "\n(JSON 字符串值内部不要出现英文双引号, 需要引用时用「」。)"
-    text = _chat(prompt, max_tokens=max_tokens, system=system, temperature=0.1)
+    text = _chat(prompt, max_tokens=max_tokens, system=system, temperature=0.1, thinking=thinking)
     if not text:
         return None
     m = re.search(r"\{.*\}", text, flags=re.S)

@@ -40,7 +40,11 @@ interface WatchRow {
   symbol: string; name?: string; industry?: string; close?: number; atr_pct?: number | null;
   avgvol20_m?: number | null; rev_growth?: number | null; summary?: string | null; veto: boolean;
   veto_reason?: string | null; catalyst?: string | null; chg_1d?: number | null;
+  drop_cause?: string | null; cause_evidence?: string | null;
 }
+const CAUSE_ZH: Record<string, string> = {
+  market: "大盘", sector: "板块", noise: "噪音", fundamental: "基本面",
+};
 interface TiersResp {
   day: string; preview: boolean; max_new: number; tier1: TierRow[]; tier2: TierRow[]; tier3: WatchRow[];
   watchlist_day?: string;
@@ -255,6 +259,11 @@ export default function TodayPage() {
                   </span>
                   {w.veto && <Badge tone="down">剔除: {w.veto_reason}</Badge>}
                   {w.catalyst && <Badge tone="up">潜力: {w.catalyst}</Badge>}
+                  {w.drop_cause && w.drop_cause !== "none" && (
+                    <Badge tone={w.drop_cause === "fundamental" ? "down" : "warn"}>
+                      主因: {CAUSE_ZH[w.drop_cause] ?? w.drop_cause}
+                    </Badge>
+                  )}
                   <span className="min-w-0 flex-1 text-xs text-dim">{w.summary ?? w.industry ?? ""}</span>
                 </div>
               ))}

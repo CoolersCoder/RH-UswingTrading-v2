@@ -22,6 +22,7 @@ interface SentimentResp {
 interface Judgment {
   event_type?: string; materiality?: number; sentiment?: number; theme?: string;
   summary_zh?: string; risk_flags?: string[]; upcoming_binary_event?: string | null;
+  drop_cause?: string | null; cause_evidence?: string | null;
 }
 interface Fund {
   name?: string; industry?: string; rev_growth?: number | null; gross_margin?: number | null;
@@ -200,6 +201,10 @@ function Delta({ now, prev, label }: { now: number | null; prev?: number; label:
     </div>
   );
 }
+
+const CAUSE_ZH: Record<string, string> = {
+  market: "大盘系统性", sector: "板块拖累", noise: "噪音 (无实质)", fundamental: "基本面",
+};
 
 export default function MarketPage() {
   const sent = useApi<SentimentResp>("/api/sentiment", 10 * 60_000);
@@ -401,6 +406,14 @@ export default function MarketPage() {
                 )}
                 {it.veto && it.veto_reason && <p className="mt-2 text-xs text-down">剔除原因: {it.veto_reason}</p>}
                 {j?.summary_zh && <p className="mt-2 text-sm leading-relaxed text-ink">{j.summary_zh}</p>}
+                {j?.drop_cause && j.drop_cause !== "none" && (
+                  <p className="mt-1 text-xs text-dim">
+                    <span className={j.drop_cause === "fundamental" ? "text-down" : "text-warn"}>
+                      走势主因: {CAUSE_ZH[j.drop_cause] ?? j.drop_cause}
+                    </span>
+                    {j.cause_evidence ? ` · ${j.cause_evidence}` : ""}
+                  </p>
+                )}
                 {it.headlines.length > 0 && (
                   <ul className="mt-2 space-y-0.5">
                     {it.headlines.map((h) => <li key={h} className="truncate text-xs text-faint" title={h}>· {h}</li>)}
