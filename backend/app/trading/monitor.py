@@ -116,7 +116,7 @@ def _move_sentinel(broker, day: str) -> dict:
     from ..services import ai as ai_mod
 
     threshold = config.SENTINEL_MOVE_ATR
-    if threshold <= 0 or not config.OPENROUTER_API_KEY:
+    if threshold <= 0 or not config.ai_enabled():
         return {"alerted": []}
     alerted = []
     budget = 2  # 每 tick 上限

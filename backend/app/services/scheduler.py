@@ -70,8 +70,16 @@ def job_premarket() -> dict:
     day = bars.today_str()
     bl = universe.blacklist()
     syms = [s for s in dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
+                                      *universe.HIGH_VOL_SEED, *universe.THEME_ETFS,
                                       "SPY", "^VIX", "^VIX3M"]) if s not in bl]
     cap = bars.capture_batch(syms, lookback_days=14)
+    try:  # 成交量榜里库内没有的新票 (多为新上市): 拉上市以来全部历史
+        new = [s for s in universe.most_actives() if s not in set(syms) and s not in bl]
+        if new:
+            bars.capture_batch(new, lookback_days=800)
+            log.info("premarket: most_actives 新增 %s", new)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("most_actives step failed: %s", exc)
     earnings.refresh()  # 财报日历 (fail-open, 旧缓存兜底)
     earnings.alert_if_stale()
     snap = regime.snapshot_today()
@@ -86,10 +94,14 @@ def job_premarket() -> dict:
 
     capacity = max(0, min(config.MAX_NEW_ENTRIES_PER_DAY,
                           snap.max_positions_allowed - len(held)))
-    cands = screener.scan(snap=snap, top_k=capacity,
-                          held_symbols=held_syms, held_sectors=held_sectors) if capacity else []
+    # 三级: 第一级 = 前 capacity 只 (必买, auto 模式自动下单); 第二级 = 其后 TIER2_N 只合格候选
+    # (可买可不买, 只能人工批准); 第三级 = 观察名单 (news_judge.run_watchlist, 不下单)
+    allc = screener.scan(snap=snap, top_k=capacity + config.TIER2_N,
+                         held_symbols=held_syms, held_sectors=held_sectors)
+    cands, tier2 = allc[:capacity], allc[capacity:]
     auto = config.TRADE_MODE == "auto"
-    ids = screener.write_plans(cands, day, auto_approve=auto)
+    ids = screener.write_plans(cands, day, auto_approve=auto, tier=1)
+    screener.write_plans(tier2, day, auto_approve=False, tier=2)
 
     for c in cands:
         bars.mark_membership(c.symbol, day, in_universe=True,
@@ -114,6 +126,30 @@ def job_premarket() -> dict:
                  day, len(lead_cands), logged, evaluated)
     except Exception:
         log.exception("shadow-leaders 影子轨道异常 (已隔离, 不影响主作业)")
+
+    # 高流动高波动「动能观察名单」+ 本地 LLM 新闻研判 (观察轨道, 不下单, 2026-12 重构)。
+    # 同样严格隔离: LLM/新闻挂了绝不影响真实盘前作业。
+    try:
+        from . import news_judge
+        from ..data import sentiment
+        try:
+            sentiment.refresh()
+        except Exception:
+            log.warning("CNN 恐惧贪婪刷新失败 (只影响展示)", exc_info=True)
+        news_judge.evaluate_pending()
+        wl = news_judge.run_watchlist(day)
+        log.info("watchlist %s: pool=%s items=%d", day, wl.get("pool_size"), len(wl["items"]))
+    except Exception:
+        log.exception("watchlist 观察轨道异常 (已隔离, 不影响主作业)")
+
+    # 财报提醒 + AI 简报 (财报禁入/强平规则已按用户决定关闭, 改为提醒)。隔离, 失败不影响主作业。
+    try:
+        from . import earnings_brief
+        wl_syms = [i["symbol"] for i in (db.get_kv("watchlist_latest") or {}).get("items", [])]
+        eb = earnings_brief.scan([*held_syms, *[c.symbol for c in cands], *wl_syms], held_syms, day)
+        log.info("earnings briefs %s: %d within %dd", day, len(eb), config.EARNINGS_ALERT_DAYS)
+    except Exception:
+        log.exception("财报简报异常 (已隔离, 不影响主作业)")
 
     return {"day": day, "regime": snap.state, "candidates": len(cands), "plan_ids": ids}
 

@@ -90,25 +90,36 @@ def evaluate(spy: pd.DataFrame, max_positions: int | None = None,
     dd, _ = _distribution_days(spy)
     ftd = _recent_ftd(spy)
 
-    if spy_close < ma200:
+    if spy_close < ma200 and config.REGIME_SPY200_GATE:
         state = "risk_off"
         allowed = 0
         setups: list[str] = []
         note = "SPY 破 200 日线: 禁新入场, 存量梯子照常运行。"
-    elif dd >= dist_throttle or spy_close < ma50:
+    elif dd >= dist_throttle or spy_close < ma50 or spy_close < ma200:
         state = "caution"
         allowed = max(1, max_positions // 2)
         setups = ["pullback_ma", "oversold_snapback"]  # 去掉追高型突破
-        note = f"派发日 {dd} 天或破 50 日线: 仓位上限减半({allowed}), 只做回踩/超跌。"
+        note = (f"SPY 破 200 日线 (硬闸已按用户决定关闭): 仓位上限减半({allowed}), 只做回踩/超跌 —— 大跌找低吸。"
+                if spy_close < ma200 else
+                f"派发日 {dd} 天或破 50 日线: 仓位上限减半({allowed}), 只做回踩/超跌。")
     else:
         state = "risk_on"
         allowed = max_positions
         setups = ["pullback_ma", "breakout_volume", "oversold_snapback"]
         note = f"SPY 站上 50/200 日线, 派发日 {dd} 天: 全额部署。"
 
+    if not config.REGIME_FILTER_ENABLED:
+        # 用户 2026-12-06 决定「完全不设防、照常追突破」: 状态只作记录, 不再限制入场
+        price_state = state
+        state, allowed = "risk_on", max_positions
+        setups = ["pullback_ma", "breakout_volume", "oversold_snapback"]
+        note = f"大盘过滤已关闭 (按价格本应为 {price_state}): 全额部署, 三种形态都做。"
+        vix_ratio_effective = None
+    else:
+        vix_ratio_effective = vix_ratio
     # VIX 期限结构压力计: 近月贵过三月 (倒挂) = 恐慌定价, 价格再好也降档
-    stress = (vix_ratio is not None and config.VIX_STRESS_RATIO > 0
-              and vix_ratio >= config.VIX_STRESS_RATIO)
+    stress = (vix_ratio_effective is not None and config.VIX_STRESS_RATIO > 0
+              and vix_ratio_effective >= config.VIX_STRESS_RATIO)
     if stress and state == "risk_on":
         state = "caution"
         allowed = max(1, max_positions // 2)

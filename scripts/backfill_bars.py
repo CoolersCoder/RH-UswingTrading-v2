@@ -21,7 +21,9 @@ START = "2013-01-01"
 
 def main() -> None:
     db.init_db()
-    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(), "SPY", "QQQ"]))
+    syms = list(dict.fromkeys([*bars.symbols_in_db(), *universe.sp500_universe(),
+                                *universe.HIGH_VOL_SEED, *universe.THEME_ETFS, "SPY", "QQQ",
+                                "^VIX", "^VIX3M"]))
     print(f"backfilling {len(syms)} symbols from {START}")
     end = bars.today_str()
     total_written = 0

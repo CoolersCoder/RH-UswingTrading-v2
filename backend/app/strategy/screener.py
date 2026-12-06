@@ -48,6 +48,9 @@ def liquidity_ok(df: pd.DataFrame, min_price: float | None = None,
         return False
     close = float(df["close"].iloc[-1])
     adv = float((df["close"].tail(20) * df["volume"].tail(20)).mean())
+    min_shares = config.MIN_SHARE_VOL  # 2026-12-06 用户: 主策略也只做 20 日均量 ≥ 1000 万股
+    if min_shares and float(df["volume"].tail(20).mean()) < min_shares:
+        return False
     return close >= min_price and adv >= min_dollar_vol
 
 
@@ -65,6 +68,7 @@ def scan(
     if all_bars is None:
         cutoff = (pd.Timestamp.now() - pd.Timedelta(days=420)).strftime("%Y-%m-%d")
         all_bars = bars.read_all(start=cutoff)
+    all_bars = universe.filter_main(all_bars)
     spy = all_bars.get("SPY")
     if spy is None or len(spy) < 200:
         return []
@@ -96,6 +100,9 @@ def scan(
             continue
         ctx = build_context(sym, df, bench_close)
         if ctx is None or ctx.atr14 is None or ctx.atr14 <= 0:
+            continue
+        # 2026-12-06 用户: 只做高波动 (NVDA/INTC 型), 不要 KO/PFE 这类低波动防御股
+        if config.MIN_ATR_PCT and ctx.atr14 / ctx.close < config.MIN_ATR_PCT:
             continue
         for key in snap.allowed_setups:
             name, fn = SETUPS[key]
@@ -213,8 +220,10 @@ def max_corr_against(symbol: str, others: list[str],
     return worst
 
 
-def write_plans(cands: list[Candidate], trade_date: str, auto_approve: bool) -> list[int]:
-    """把候选写入 plans 表（幂等: 同日同标的不重复）。返回 plan id 列表。"""
+def write_plans(cands: list[Candidate], trade_date: str, auto_approve: bool,
+                tier: int = 1) -> list[int]:
+    """把候选写入 plans 表（幂等: 同日同标的不重复）。返回 plan id 列表。
+    tier: 1 = 必买 (auto 模式自动批准); 2 = 可买可不买 (永远 proposed, 只能人工批准)。"""
     ids: list[int] = []
     for c in cands:
         exists = db.query_one(
@@ -228,8 +237,9 @@ def write_plans(cands: list[Candidate], trade_date: str, auto_approve: bool) -> 
             "score, sector, status, features_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 trade_date, c.symbol, c.setup, c.signal_close, c.stop_init, c.target1, c.target2,
-                c.score, c.sector, "approved" if auto_approve else "proposed",
-                json.dumps({"reasons": c.reasons, **c.features}, ensure_ascii=False), time.time(),
+                c.score, c.sector, "approved" if (auto_approve and tier == 1) else "proposed",
+                json.dumps({"reasons": c.reasons, "tier": tier, **c.features}, ensure_ascii=False),
+                time.time(),
             ),
         )
         ids.append(cur.lastrowid)

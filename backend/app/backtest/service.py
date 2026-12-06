@@ -28,7 +28,15 @@ def build_precomputed(p: BtParams) -> Precomputed:
     from ..data import bars, universe
 
     all_bars = bars.read_all(start="2013-01-01")
-    return Precomputed(all_bars, universe.sectors(), p.min_price, p.min_dollar_vol, p.dist_throttle)
+    if p.universe == "sp500+seed":
+        # 只去 ETF/指数, 保留种子池 (幸存者偏差更重, 结果须与 sp500 对照组并排看)
+        ex = set(universe.THEME_ETFS) | {"QQQ"}
+        all_bars = {k: v for k, v in all_bars.items() if k not in ex and not k.startswith("^")}
+    else:
+        all_bars = universe.filter_main(all_bars)
+    return Precomputed(all_bars, universe.sectors(), p.min_price, p.min_dollar_vol, p.dist_throttle,
+                       min_share_vol=getattr(p, "min_share_vol", 0),
+                       require_trend=getattr(p, "require_trend", True))
 
 
 def run_and_store(p: BtParams, label: str = "") -> dict:

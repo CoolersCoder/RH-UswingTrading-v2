@@ -184,6 +184,41 @@ _SCHEMA = {
             evaluated_at    REAL,
             created_at      REAL    NOT NULL DEFAULT 0
         )""",
+    "watchlist": """
+        CREATE TABLE IF NOT EXISTS watchlist (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            trade_date      TEXT    NOT NULL,
+            signal_date     TEXT,
+            rank            INTEGER,
+            symbol          TEXT    NOT NULL,
+            sector          TEXT,
+            score           REAL,
+            signal_close    REAL,
+            features_json   TEXT,
+            headlines_json  TEXT,
+            judgment_json   TEXT,
+            event_type      TEXT,
+            materiality     INTEGER,
+            sentiment       INTEGER,
+            veto            INTEGER,
+            veto_reason     TEXT,
+            llm_model       TEXT,
+            ret_1d          REAL,
+            ret_3d          REAL,
+            ret_5d          REAL,
+            spy_ret_5d      REAL,
+            evaluated_at    REAL,
+            created_at      REAL    NOT NULL DEFAULT 0
+        )""",
+    "sentiment_daily": """
+        CREATE TABLE IF NOT EXISTS sentiment_daily (
+            day             TEXT    PRIMARY KEY,
+            score           REAL,
+            rating          TEXT,
+            components_json TEXT,
+            source          TEXT,
+            updated_at      REAL    NOT NULL DEFAULT 0
+        )""",
     "kv": """
         CREATE TABLE IF NOT EXISTS kv (
             key             TEXT    PRIMARY KEY,
@@ -197,6 +232,7 @@ _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_plans_date ON plans(trade_date)",
     "CREATE INDEX IF NOT EXISTS idx_shadow_date ON shadow_plans(trade_date)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_shadow_uniq ON shadow_plans(trade_date, symbol, setup)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_watchlist_uniq ON watchlist(trade_date, symbol)",
     "CREATE INDEX IF NOT EXISTS idx_positions_status ON positions(status)",
     "CREATE INDEX IF NOT EXISTS idx_orders_position ON orders(position_id)",
     "CREATE INDEX IF NOT EXISTS idx_trades_position ON trades(position_id)",

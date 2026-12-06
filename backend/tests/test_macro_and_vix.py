@@ -26,6 +26,18 @@ def test_veto_switch_off(monkeypatch):
     assert macro_calendar.entry_blocked("2026-07-29") is None
 
 
+def test_calendar_covers_2027():
+    from app.data import macro_calendar
+
+    assert max(macro_calendar.EVENTS) >= "2027-12-01"
+    ev27 = {d: v for d, v in macro_calendar.EVENTS.items() if d.startswith("2027")}
+    assert sum(v == "CPI" for v in ev27.values()) == 12
+    assert sum(v == "FOMC" for v in ev27.values()) == 8
+    # 修订版: 原 12/7-8 会议挪到 11/16-17
+    assert macro_calendar.entry_blocked("2027-11-17") == "FOMC"
+    assert macro_calendar.entry_blocked("2027-12-08") is None
+
+
 def test_calendar_covers_2026_h2():
     # 至少覆盖到 12 月 (用尽后有告警机制, 但上线半年内必须有日期)
     assert max(macro_calendar.EVENTS) >= "2026-12-01"
@@ -58,7 +70,10 @@ def test_vix_none_keeps_price_state():
     assert snap.vix_ratio is None
 
 
-def test_vix_does_not_upgrade_risk_off():
+def test_vix_does_not_upgrade_risk_off(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "REGIME_SPY200_GATE", True)
     # 压力计只降档不升档: 价格已 risk_off 时 VIX 平静也不放行
     up = 100 * (1.001 ** np.arange(210))
     crash = up[-1] * (0.985 ** np.arange(1, 51))

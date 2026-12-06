@@ -35,6 +35,7 @@ class Position:
     overnight_pnl: float = 0.0  # 隔夜部分 (Lou-Polk 诊断: 利润在隔夜还是日内)
     exit_reason: str = ""
     exit_i: int = -1
+    hh: float = 0.0  # V3 移动止损: T1 后的最高价
     limit_fill: bool = False  # 跳空回落限价成交 (成交发生在盘中, 当日高点在成交前不可信)
 
 
@@ -47,12 +48,14 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
         return {"error": "窗口内无数据"}
 
     stop_mults = {"pullback_ma": p.stop_mult_pullback, "breakout_volume": p.stop_mult_breakout,
+                  "pullback_atr": p.stop_mult_pullback, "snapback_v2": p.stop_mult_snapback,
                   "oversold_snapback": p.stop_mult_snapback}
     # caution 状态: 只留低吸型 (回踩/超跌), 追高型/事件型全部停; risk_off: 全部禁止
     allowed_all = tuple(p.allowed_setups)
     setups_by_state = {
         0: allowed_all,
-        1: tuple(s for s in allowed_all if s in ("pullback_ma", "oversold_snapback")),
+        1: tuple(s for s in allowed_all if s in ("pullback_ma", "oversold_snapback",
+                                                  "pullback_atr", "snapback_v2")),
         2: (), 3: (),
     }
 
@@ -143,13 +146,21 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                 realized_today += pnl
                 return pnl
 
+            # 跳空击穿止损: 开盘已在止损下方 → 按开盘价成交 (止损单变市价单), 不是止损价。
+            # 2026-12 修正: 之前一律按止损价成交, 高 ATR 池被美化最多。
+            o_now = pre.open[pos.symbol][i]
+            stop_gap = (p.stop_gap_fill and i > pos.entry_i and not np.isnan(o_now))
+
+            def _stop_px() -> float:
+                return min(o_now, pos.stop) if stop_gap else pos.stop
+
             done = False
             # 限价回落成交当日: 全日 high 大概率在成交前 (开盘跳空处), 目标腿不可信,
             # 只查止损 (low 在限价下方 = 成交后继续跌, 时序一致) —— 好事不算坏事全算
             tgt_ok = not (pos.limit_fill and pos.entry_i == i)
             if pos.stage == 0:
                 if lo <= pos.stop:
-                    pos.realized += _sell(pos.stop, pos.qty_left)
+                    pos.realized += _sell(_stop_px(), pos.qty_left)
                     pos.qty_left = 0
                     pos.exit_reason = "stop"
                     done = True
@@ -159,6 +170,7 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                     pos.qty_left -= half
                     pos.stage = 1
                     pos.stop = pos.entry  # 保本
+                    pos.hh = hi
                 elif tgt_ok and p.t1_frac == 0 and hi >= pos.t2:
                     pos.realized += _sell(pos.t2, pos.qty_left)
                     pos.qty_left = 0
@@ -166,18 +178,25 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
                     done = True
             elif pos.stage == 1:
                 if lo <= pos.stop:
-                    pos.realized += _sell(pos.stop, pos.qty_left)
+                    pos.realized += _sell(_stop_px(), pos.qty_left)
                     pos.qty_left = 0
                     pos.exit_reason = "t1_then_stop"
                     done = True
-                elif hi >= pos.t2:
+                elif p.trail_atr_after_t1 is None and hi >= pos.t2:
                     pos.realized += _sell(pos.t2, pos.qty_left)
                     pos.qty_left = 0
                     pos.exit_reason = "target2"
                     done = True
+                elif p.trail_atr_after_t1 is not None:
+                    # 收盘后上移移动止损 (用今日 high 与今日 ATR, 次日起生效, 无前视)
+                    pos.hh = max(pos.hh, hi)
+                    a = pre.atr14[pos.symbol][i]
+                    if not np.isnan(a):
+                        pos.stop = max(pos.stop, pos.hh - p.trail_atr_after_t1 * a)
 
             # ---- 3) 时间止损: 第 time_stop_days 个交易日收盘平余仓 ----
-            if not done and pos.qty_left > 0 and (i - pos.entry_i + 1) >= p.time_stop_days:
+            if (not done and pos.qty_left > 0 and (i - pos.entry_i + 1) >= p.time_stop_days
+                    and (pos.stage == 0 or getattr(p, "time_stop_after_t1", True))):
                 px = cl if not np.isnan(cl) else pos.stop
                 pos.realized += _sell(px, pos.qty_left)
                 pos.qty_left = 0
@@ -203,6 +222,10 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
 
         # ---- 5) 收盘: 选明日候选（regime 门控 + 容量 + 行业上限）----
         state = int(pre.regime_state[i])
+        if not getattr(p, "regime_filter", True):
+            state = 0  # 用户 2026-12-06: 完全不设防
+        elif state == 2 and not getattr(p, "spy200_gate", True):
+            state = 1  # 用户 2026-12-06 决定: 大跌是机会, 破 200 日线按 caution 处理
         # ④ 市场宽度地板: SPY 可能被巨头撑着, 全场宽度塌了照样降档
         if (p.breadth_floor and state == 0 and hasattr(pre, "breadth")
                 and not np.isnan(pre.breadth[i]) and pre.breadth[i] < p.breadth_floor):
@@ -215,8 +238,13 @@ def run_portfolio(pre: Precomputed, p: BtParams) -> dict:
             sec_counts: Dict[str, int] = {}
             for pos in open_pos:
                 sec_counts[pos.sector] = sec_counts.get(pos.sector, 0) + 1
+            extra = {"min_atr_pct": p.min_atr_pct} if p.min_atr_pct is not None else {}
+            if p.vp_filter:
+                extra["vp_filter"] = True
+            if p.avwap_filter:
+                extra["avwap_filter"] = True
             for cand in pre.candidates_at(i, allowed, min_rs=p.min_rs, rank_by=p.rank_by,
-                                          sector_top_k=p.sector_top_k):
+                                          sector_top_k=p.sector_top_k, **extra):
                 if len(pending) >= capacity:
                     break
                 if cand["symbol"] in held_syms:

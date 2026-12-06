@@ -4,13 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity, BookOpen, CalendarDays, FlaskConical, LayoutDashboard,
-  LineChart, NotebookPen, ShieldAlert, Sparkles,
+  Gauge, LineChart, NotebookPen, ShieldAlert, Sparkles,
 } from "lucide-react";
 
 const groups: { title: string; items: { href: string; label: string; icon: typeof LayoutDashboard }[] }[] = [
   { title: "盯盘", items: [
     { href: "/", label: "今日", icon: LayoutDashboard },
     { href: "/positions", label: "持仓", icon: Activity },
+    { href: "/market", label: "市场雷达", icon: Gauge },
   ]},
   { title: "复盘", items: [
     { href: "/calendar", label: "绿日日历", icon: CalendarDays },

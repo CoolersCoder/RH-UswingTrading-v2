@@ -61,6 +61,7 @@ def scan_leaders(
     if all_bars is None:
         cutoff = (pd.Timestamp.now() - pd.Timedelta(days=420)).strftime("%Y-%m-%d")
         all_bars = bars.read_all(start=cutoff)
+    all_bars = universe.filter_main(all_bars)
     spy = all_bars.get("SPY")
     if spy is None or len(spy) < 200:
         return []

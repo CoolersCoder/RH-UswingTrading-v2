@@ -9,3 +9,4 @@ httpx>=0.27
 python-dotenv>=1.0
 pytest>=8.0
 databento>=0.40
+ddgs>=9.16,<10  # DuckDuckGo 新闻检索 (data/news.py)

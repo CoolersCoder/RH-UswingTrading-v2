@@ -94,8 +94,79 @@ def next_earnings(symbol: str) -> Optional[str]:
 def in_blackout(symbol: str, from_day: str, days: Optional[int] = None) -> bool:
     """[from_day, from_day+days] 内有财报 → True (禁入场)。"""
     days = days if days is not None else config.EARNINGS_BLACKOUT_DAYS
+    if days <= 0:  # 0 = 关闭 (项目约定); 否则 days=0 仍会挡「财报当天」
+        return False
     d = next_earnings(symbol)
     if not d:
         return False
     limit = (date.fromisoformat(from_day) + timedelta(days=days)).isoformat()
     return from_day <= d <= limit
+
+
+# ---- yfinance 单票财报信息 (免 key): 下次日期/时段 + 分析师预期 + 过往 12 季预期 vs 实际 ----
+# 用于「财报提醒 + AI 简报」, 只对候选/持仓/观察名单这几十只调用, 不扫全宇宙。
+
+_YF_TTL = 12 * 3600
+
+
+def _timing(ts) -> str:
+    """财报时段: AMC=盘后 (反应在次日), BMO=盘前 (反应在当日)。"""
+    try:
+        h = ts.hour + ts.minute / 60
+    except AttributeError:
+        return "unknown"
+    return "AMC" if h >= 16 else "BMO" if h < 9.5 else "unknown"
+
+
+def yf_info(symbol: str, refresh: bool = False) -> dict:
+    """{next_date, timing, eps_avg/low/high, rev_avg, history:[{date,timing,eps_est,eps_act,surprise_pct}]}。
+    失败返回 {"error": ...} (fail-open, 只影响提醒)。"""
+    sym = symbol.upper()
+    key = f"earn-yf-{sym}"
+    cached = db.get_kv(key)
+    if cached and not refresh and time.time() - cached.get("ts", 0) < _YF_TTL:
+        return cached
+    try:
+        import math
+
+        from .yf_session import ticker
+
+        tk = ticker(sym)
+        hist = []
+        nxt, nxt_timing = None, "unknown"
+        today = date.today().isoformat()
+        try:
+            df = tk.get_earnings_dates(limit=12)
+        except Exception:  # noqa: BLE001
+            df = None
+        if df is not None and len(df):
+            for ts, row in df.sort_index().iterrows():
+                d = ts.strftime("%Y-%m-%d")
+                def _f(v):
+                    return None if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)
+                rec = {"date": d, "timing": _timing(ts), "eps_est": _f(row.get("EPS Estimate")),
+                       "eps_act": _f(row.get("Reported EPS")), "surprise_pct": _f(row.get("Surprise(%)"))}
+                if d >= today and rec["eps_act"] is None:
+                    if nxt is None:
+                        nxt, nxt_timing = d, rec["timing"]
+                else:
+                    hist.append(rec)
+        cal = {}
+        try:
+            cal = tk.calendar or {}
+        except Exception:  # noqa: BLE001
+            cal = {}
+        cal_dates = cal.get("Earnings Date") or []
+        if nxt is None and cal_dates:
+            nxt = str(cal_dates[0])
+        if nxt is None and not hist and not cal:
+            raise RuntimeError("yahoo 财报接口返回空数据 (多半是限流/未授权), 不缓存")
+        out = {"symbol": sym, "next_date": nxt, "timing": nxt_timing,
+               "eps_avg": cal.get("Earnings Average"), "eps_low": cal.get("Earnings Low"),
+               "eps_high": cal.get("Earnings High"), "rev_avg": cal.get("Revenue Average"),
+               "history": hist[-12:], "ts": time.time()}
+        db.set_kv(key, out)
+        return out
+    except Exception as exc:  # noqa: BLE001
+        log.warning("yfinance earnings %s failed: %s", sym, exc)
+        return cached or {"symbol": sym, "error": str(exc)}

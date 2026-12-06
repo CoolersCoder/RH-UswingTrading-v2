@@ -24,13 +24,27 @@ def test_risk_on_when_above_mas():
     assert "breakout_volume" in snap.allowed_setups
 
 
-def test_risk_off_below_200dma():
+def test_risk_off_below_200dma(monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "REGIME_SPY200_GATE", True)
     up = 100 * (1.001 ** np.arange(210))
     crash = up[-1] * (0.985 ** np.arange(1, 51))  # 连跌到 200DMA 下方
     snap = evaluate(_spy(np.concatenate([up, crash])), max_positions=8)
     assert snap.state == "risk_off"
     assert snap.max_positions_allowed == 0
     assert snap.allowed_setups == []
+    # 硬闸关闭 (用户 2026-12-06): 破 200 日线降为 caution, 只做低吸, 仓位减半
+    monkeypatch.setattr(config, "REGIME_SPY200_GATE", False)
+    snap = evaluate(_spy(np.concatenate([up, crash])), max_positions=8)
+    assert snap.state == "caution"
+    assert snap.max_positions_allowed == 4
+    assert snap.allowed_setups == ["pullback_ma", "oversold_snapback"]
+    # 完全关闭大盘过滤: 永远 risk_on, 含突破
+    monkeypatch.setattr(config, "REGIME_FILTER_ENABLED", False)
+    snap = evaluate(_spy(np.concatenate([up, crash])), max_positions=8)
+    assert snap.state == "risk_on" and snap.max_positions_allowed == 8
+    assert "breakout_volume" in snap.allowed_setups
 
 
 def test_caution_on_distribution_days():

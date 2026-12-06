@@ -66,3 +66,37 @@
 | `POST /api/admin/tick` | 手动监控 tick |
 | `GET /api/admin/jobs` | APScheduler 作业与 next_run |
 | `GET /api/admin/data-health` | bars 行数/标的数/最新日期 |
+
+## 动能观察名单 + 本地 LLM 新闻研判 (watchlist.py; 观察轨道, 不下单)
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/watchlist` | 最近一次名单: 10 只 + 逐只新闻/事件分类/否决 + 主题 ETF 强弱 + AI 板块雷达 |
+| `POST /api/watchlist/run?judge=true` | 手动生成 (judge=false 只算技术面, 不搜新闻不调 LLM); 盘前作业每日自动跑 |
+| `GET /api/watchlist/history?limit=` | 历史名单 + 1/3/5 日前向收益 |
+| `GET /api/watchlist/scorecard` | 按事件类型/否决与否的 5 日超额收益 —— AI 研判有没有用的唯一依据 |
+
+## 市场情绪 (sentiment.py; 只展示, 不进交易规则)
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/sentiment?days=365` | CNN 恐惧贪婪 (总分 + 7 分项 + 昨日/周/月/年对比) + 历史序列 + VIX/VIX3M 期限结构 |
+| `POST /api/sentiment/refresh` | 立即拉 CNN 并落 `sentiment_daily` (盘前作业每日自动刷新) |
+
+## 财报提醒 + AI 财报简报 (earnings.py; 只是信息, 不改下单逻辑)
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/earnings/upcoming` | 持仓/今日计划/观察名单中 EARNINGS_ALERT_DAYS 天内出财报的简报 (盘前作业自动生成) |
+| `POST /api/earnings/scan` | 立即重算上述简报 |
+| `POST /api/earnings/brief/{symbol}` | 任意标的简报 (不受窗口限制): 过往 12 季预期 vs 实际 + 本地 K 线实算的财报跳空 (换算 ATR/R) + qwen4 前瞻新闻汇总 |
+
+
+## 三级候选 (2026-12-06)
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/tiers | 第一级 必买 (前 MAX_NEW_ENTRIES_PER_DAY 只, auto 模式自动下单) / 第二级 可买可不买 (其后 TIER2_N 只, 只能人工批准) / 第三级 观察 (观察名单+潜力股, 去掉已在一二级的)。当日未生成计划时只读预览 (preview=true)。 |
+
+- `POST /api/plan/approve-all` 只批准第一级; 第二级须逐只 `POST /api/plan/{id}/approve`。
+- 09:35 之后批准的计划立即走 execute_day (跳空/宏观/开盘闸 + enforce_pre_trade 照走; 每日新开上限已满时被风控拦截)。

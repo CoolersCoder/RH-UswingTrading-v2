@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .. import config
 from .indicators import atr, rsi, sma
 
 _WEEK_52 = 252
@@ -122,6 +123,8 @@ def _atr_stop(ctx: SymbolContext, mult: float) -> float | None:
 
 
 def _uptrend(ctx: SymbolContext) -> bool:
+    if not config.REQUIRE_TREND:  # 2026-12-06 用户: 去掉趋势条件 (大跌就是机会)
+        return ctx.ma50 is not None and ctx.ma200 is not None
     return (
         ctx.ma50 is not None
         and ctx.ma200 is not None
@@ -144,7 +147,7 @@ def setup_pullback_to_ma(ctx: SymbolContext, stop_mult: float = 1.5) -> SetupRes
         if near <= 0.03 and rsi_ok:
             matched = True
             reasons.append(
-                f"上升趋势中回踩 {near_ma}（距 {near*100:.1f}%），RSI={ctx.rsi14:.0f} 健康回落"
+                f"{'上升趋势中' if config.REQUIRE_TREND else ''}回踩 {near_ma}（距 {near*100:.1f}%），RSI={ctx.rsi14:.0f} 健康回落"
             )
             score = round(
                 max(0, (0.03 - near) / 0.03) * 60 + (1 - abs(ctx.rsi14 - 42) / 20) * 40, 1
@@ -213,7 +216,7 @@ def setup_oversold_snapback(ctx: SymbolContext, stop_mult: float = 2.5) -> Setup
     matched = False
     reasons: list[str] = []
     score = 0.0
-    long_trend = ctx.ma200 is not None and ctx.close > ctx.ma200
+    long_trend = ctx.ma200 is not None and (ctx.close > ctx.ma200 or not config.REQUIRE_TREND)
     if long_trend and ctx.rsi14 is not None and ctx.rsi14 <= 32:
         matched = True
         score = round(min(100, max(0, (32 - ctx.rsi14) / 32 * 100)), 1)

@@ -234,6 +234,8 @@ def earnings_exit_sweep(day: str | None = None) -> dict:
     宁可少赚不赌财报 —— 财报跳空是止损防不住的唯一常见场景。"""
     from ..data import earnings
 
+    if not config.EARNINGS_EXIT_ENABLED:
+        return {"closed": 0, "disabled": True}
     day = day or bars.today_str()
     broker = get_broker()
     if not broker.configured or not broker.is_market_open():

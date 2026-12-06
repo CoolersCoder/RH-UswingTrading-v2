@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core import db  # noqa: E402
 from app.backtest import BtParams, Precomputed, run_portfolio, walk_forward  # noqa: E402
 from app.backtest.service import build_precomputed  # noqa: E402
+from app.data.bars import today_str as bars_today  # noqa: E402
 
 WINDOWS = [
     ("2014-01-01", "2016-06-30"),
@@ -57,6 +58,112 @@ def main() -> None:
         pre = _pre(p)
         wf = walk_forward(pre, p, WINDOWS)
         print(json.dumps(wf, indent=2, ensure_ascii=False))
+
+    elif mode == "spy200":
+        # 2026-12-06: 关闭 SPY 200 日线硬闸 (破线 → caution) vs 现行, 同一 walk-forward 窗口
+        base = BtParams()
+        pre = _pre(base)
+        out = {}
+        for name, p in (("gate_on", base), ("gate_off", BtParams(spy200_gate=False))):
+            out[name] = walk_forward(pre, p, WINDOWS)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_spy200", out)
+
+    elif mode == "noregime":
+        # 2026-12-06: 完全不看大盘状态 vs 现行, 同一 walk-forward 窗口
+        base = BtParams()
+        pre = _pre(base)
+        out = {name: walk_forward(pre, p, WINDOWS) for name, p in
+               (("regime_on", base), ("regime_off", BtParams(regime_filter=False)))}
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_noregime", out)
+
+    elif mode == "sharevol":
+        # 2026-12-06: 主策略加 20 日均量 ≥1000 万股 (在「完全不设防」现行配置上比较)
+        out = {}
+        for name, p in (("all", BtParams(regime_filter=False)),
+                        ("vol10m", BtParams(regime_filter=False, min_share_vol=10e6))):
+            out[name] = walk_forward(_pre(p), p, WINDOWS)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_sharevol", out)
+
+    elif mode == "hivol":
+        # 2026-12-06: 现行 (不设防 + 1000 万股) vs 再加 ATR% ≥ 3%
+        out = {}
+        for name, p in (("vol10m", BtParams(regime_filter=False, min_share_vol=10e6)),
+                        ("vol10m_atr3", BtParams(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03))):
+            out[name] = walk_forward(_pre(p), p, WINDOWS)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_hivol", out)
+
+    elif mode == "sectork":
+        # 2026-12-06: 现行 (不设防 + 1000 万股 + ATR3%) 下行业热度 前3 / 前8 / 不过滤
+        out = {}
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03)
+        pre = _pre(BtParams(**base))
+        for name, k in (("none", None), ("top3", 3), ("top8", 8)):
+            out[name] = walk_forward(pre, BtParams(**base, sector_top_k=k), WINDOWS)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_sectork", out)
+
+    elif mode == "forms":
+        # 2026-12-06 预注册 (只跑一次): 现行规则 (三形态, 与实盘一致) vs 形态修订。
+        # 采用规则: 某项修订在 ≥4/5 窗口期望值 (R) 高于基线才采用, 否则保持原样。
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03, sector_top_k=8)
+        pre = _pre(BtParams(**base))
+        variants = {
+            "baseline": ("pullback_ma", "breakout_volume", "oversold_snapback"),
+            "A_pullback_atr": ("pullback_atr", "breakout_volume", "oversold_snapback"),
+            "B_snapback_v2": ("pullback_ma", "breakout_volume", "snapback_v2"),
+            "AB_both": ("pullback_atr", "breakout_volume", "snapback_v2"),
+        }
+        out = {k: walk_forward(pre, BtParams(**base, allowed_setups=v), WINDOWS) for k, v in variants.items()}
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_forms", out)
+
+    elif mode == "notrend":
+        # 2026-12-06: 用户决定关行业热度 + 去趋势条件。对比: 现行(前8+趋势) / 关行业热度 / 再去趋势
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03,
+                    allowed_setups=("pullback_ma", "breakout_volume", "oversold_snapback"))
+        pre_t = _pre(BtParams(**base))
+        pre_n = _pre(BtParams(**base, require_trend=False))
+        out = {
+            "top8_trend": walk_forward(pre_t, BtParams(**base, sector_top_k=8), WINDOWS),
+            "nosector_trend": walk_forward(pre_t, BtParams(**base), WINDOWS),
+            "nosector_notrend": walk_forward(pre_n, BtParams(**base, require_trend=False), WINDOWS),
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_notrend", out)
+
+    elif mode == "exits":
+        # 2026-12-06 预注册 (只跑一次): 出场方式。基线 = 实盘现行全部参数对齐
+        # (T1 0.75R 卖半 / T2 2R / 时间止损 5 天 / 每日新开 5 / 不设防 / 1000 万股 / ATR3% / 无行业热度 / 无趋势前提)。
+        # 采用规则: ≥4/5 窗口期望值 (R) 高于基线才采用。
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03, require_trend=False,
+                    allowed_setups=("pullback_ma", "breakout_volume", "oversold_snapback"),
+                    t1_r=0.75, t2_r=2.0, time_stop_days=5, max_new_per_day=5)
+        pre = _pre(BtParams(**base))
+        variants = {
+            "E0_fixed_t2": {},
+            "E1_trail2atr": {"trail_atr_after_t1": 2.0},
+            "E2_trail2atr_runner_free": {"trail_atr_after_t1": 2.0, "time_stop_after_t1": False},
+        }
+        out = {k: walk_forward(pre, BtParams(**base, **v), WINDOWS) for k, v in variants.items()}
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_exits", out)
+
+    elif mode == "exits_oos":
+        # 样本外复核: 2026-07-01 至今 (选参时没看过的数据)
+        base = dict(regime_filter=False, min_share_vol=10e6, min_atr_pct=0.03, require_trend=False,
+                    allowed_setups=("pullback_ma", "breakout_volume", "oversold_snapback"),
+                    t1_r=0.75, t2_r=2.0, time_stop_days=5, max_new_per_day=5)
+        pre = _pre(BtParams(**base))
+        oos = [("2026-07-01", "2026-12-05")]
+        out = {k: walk_forward(pre, BtParams(**base, **v), oos) for k, v in {
+            "E0_fixed_t2": {}, "E2_trail2atr_runner_free":
+            {"trail_atr_after_t1": 2.0, "time_stop_after_t1": False}}.items()}
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        db.set_kv("bt_exits_oos", out)
 
     elif mode == "gate":
         p = BtParams()
@@ -135,6 +242,99 @@ def main() -> None:
             rows.append(agg)
             print(json.dumps(agg, ensure_ascii=False))
         db.set_kv("walk_forward_leaders", rows)
+
+    elif mode == "pool":
+        # 2026-12 重构: 「高流动 + 高波动」池检验。假设: Phase 1 的薄优势被成本吃掉,
+        # 换到 ATR% 高、价差小的大成交额股票上, 成本占 R 的比例减半, 优势可能浮出。
+        # 纪律: 实验清单事先定死, 单次检验不迭代挖参。末尾单列 2026-07 之后的新数据窗。
+        # 对照组: sp500 = 仅当前 S&P 500 成分; +seed = 加 HIGH_VOL_SEED (当下视角挑的热门股,
+        # 幸存者偏差更重)。优势若只在 +seed 出现 → 来自事后选股, 不是池子思路本身。
+        # 引擎口径: 跳空击穿止损按开盘价成交 (2026-12 修正), 故 P0 不等于文档旧数字。
+        ALL3 = ("oversold_snapback", "pullback_ma", "breakout_volume")
+        MOMO = ("breakout_volume", "near_52w_high5", "rs_leader")
+        BASE = dict(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0, allowed_setups=ALL3)
+        pre_base = _pre(BtParams())
+        pre_pool = _pre(BtParams(min_price=10.0, min_dollar_vol=500e6))
+        pre_seed = _pre(BtParams(min_price=10.0, min_dollar_vol=500e6, universe="sp500+seed"))
+        experiments = [
+            ("P0 基线 sp500 $50M/sector3", pre_base, {"sector_top_k": 3}),
+            ("P0b 基线 旧止损口径(复现用)", pre_base, {"sector_top_k": 3, "stop_gap_fill": False}),
+            ("P1 sp500 $500M/sector3", pre_pool, {"sector_top_k": 3}),
+            ("P2 sp500 $500M+ATR≥3%/sector3", pre_pool, {"sector_top_k": 3, "min_atr_pct": 0.03}),
+            ("P3 sp500 $500M+ATR≥3%/无行业过滤", pre_pool, {"min_atr_pct": 0.03}),
+            ("P4 sp500 $500M+ATR≥4%/无行业过滤", pre_pool, {"min_atr_pct": 0.04}),
+            ("P5 sp500 $500M+ATR≥3%+动能形态/RS排序", pre_pool,
+             {"min_atr_pct": 0.03, "allowed_setups": MOMO, "rank_by": "rs"}),
+            ("P6 =P3 @10bps 成本压力", pre_pool, {"min_atr_pct": 0.03, "cost_bps": 10.0}),
+            ("S2 +seed $500M+ATR≥3%/sector3", pre_seed, {"sector_top_k": 3, "min_atr_pct": 0.03}),
+            ("S3 +seed $500M+ATR≥3%/无行业过滤", pre_seed, {"min_atr_pct": 0.03}),
+            ("S5 +seed 动能形态/RS排序", pre_seed,
+             {"min_atr_pct": 0.03, "allowed_setups": MOMO, "rank_by": "rs"}),
+        ]
+        oos = [("2026-07-01", bars_today())]
+        rows = []
+        for name, pre, over in experiments:
+            p = BtParams(**{**BASE, **over})
+            wf = walk_forward(pre, p, WINDOWS)
+            wo = walk_forward(pre, p, oos)["windows"][0]
+            ws = wf["windows"]
+            # 交易数 < 30 的窗不作数 (早年过 $500M 的票极少, 过/不过都是噪音)
+            informative = [w for w in ws if (w.get("trades") or 0) >= 30]
+            agg = {"exp": name, "pass": f'{wf["windows_passing"]}/{wf["windows_total"]}',
+                   "informative_windows": len(informative)}
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct"):
+                vals = [w.get(key) for w in informative if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            agg["per_window"] = [(w.get("trades"), w.get("expectancy_r"), w.get("profit_factor"))
+                                 for w in ws]
+            agg["new_2026H2"] = {k: wo.get(k) for k in ("trades", "expectancy_r",
+                                                       "profit_factor", "max_drawdown_pct")}
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False), flush=True)
+        db.set_kv("walk_forward_pool", rows)
+
+    elif mode == "structure":
+        # 2026-12 价格结构检验 (方案事先定死, 只跑一次; 三个都不达标就停, 不调参继续挖):
+        #   V1 成交量分布: 放量突破只在「上方 10% 套牢盘占比」< 历史累计中位数时入场
+        #   V2 锚定 VWAP: 60 日内有跳空放量事件的候选, 价格在事件日起 VWAP 下方则剔除
+        #   V3 移动止损: T1 后取消 2R 止盈, 改 3×ATR 移动止损
+        # 判定: 期望R 在 5 窗中 ≥4 窗优于基线; 2026H2 新数据窗单列作最终检验。
+        ALL3 = ("oversold_snapback", "pullback_ma", "breakout_volume")
+        BASE = dict(t1_r=0.75, t2_r=2.0, time_stop_days=5, cost_bps=3.0, allowed_setups=ALL3,
+                    sector_top_k=3)
+        pre = _pre(BtParams())
+        experiments = [
+            ("B0 基线(现行)", {}),
+            ("V1 成交量分布过滤", {"vp_filter": True}),
+            ("V2 锚定VWAP过滤", {"avwap_filter": True}),
+            ("V3 T1后3×ATR移动止损", {"trail_atr_after_t1": 3.0}),
+            ("V3b 诊断: V3+时停10天 (改两个变量, 不作晋级依据)",
+             {"trail_atr_after_t1": 3.0, "time_stop_days": 10}),
+        ]
+        oos = [("2026-07-01", bars_today())]
+        rows, base_ws = [], None
+        for name, over in experiments:
+            p = BtParams(**{**BASE, **over})
+            wf = walk_forward(pre, p, WINDOWS)
+            wo = walk_forward(pre, p, oos)["windows"][0]
+            ws = wf["windows"]
+            if base_ws is None:
+                base_ws = ws
+            better = sum(1 for w, b in zip(ws, base_ws)
+                         if (w.get("expectancy_r") or -9) > (b.get("expectancy_r") or -9))
+            agg = {"exp": name, "beats_base_windows": f"{better}/5",
+                   "gate_pass": f'{wf["windows_passing"]}/5'}
+            for key in ("expectancy_r", "profit_factor", "win_rate_pct", "cagr_pct",
+                        "max_drawdown_pct"):
+                vals = [w.get(key) for w in ws if w.get(key) is not None]
+                agg[key] = round(sum(vals) / len(vals), 3) if vals else None
+            agg["per_window"] = [(w.get("trades"), w.get("expectancy_r")) for w in ws]
+            agg["new_2026H2"] = {k: wo.get(k) for k in ("trades", "expectancy_r", "profit_factor",
+                                                       "max_drawdown_pct")}
+            rows.append(agg)
+            print(json.dumps(agg, ensure_ascii=False), flush=True)
+        db.set_kv("walk_forward_structure", rows)
 
     elif mode == "gapx":
         # 跳空处理实验 (2026-07-16 LRCX 案例: 开盘+3%被拦, 盘中回落到+0.2%, 系统无二次机会)。

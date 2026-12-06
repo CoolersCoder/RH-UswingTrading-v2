@@ -1,63 +1,104 @@
-"""可选 AI 顾问 (OpenRouter/DeepSeek) —— 仅盘前简报与复盘, 永不门控订单。
+"""AI 顾问 —— 本地 LLM (OpenAI 兼容) 优先, OpenRouter 兜底。永不门控订单。
 
-未配置 OPENROUTER_API_KEY 时全部降级为 no-op。
+未配置任何 LLM 时全部降级为 no-op。新闻检索走 data/news.py (DuckDuckGo 主源)。
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 import requests
 
 from .. import config
 from ..core import db
-from ..data import bars
+from ..data import bars, news
 
 log = logging.getLogger("swing2.ai")
 
-_URL = "https://openrouter.ai/api/v1/chat/completions"
+_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def _chat(prompt: str, max_tokens: int = 900) -> str | None:
-    if not config.OPENROUTER_API_KEY:
+def _endpoint() -> tuple[str, dict, str, dict] | None:
+    """(url, headers, model, extra_body)。本地优先。"""
+    if config.LLM_BASE_URL:
+        headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {}
+        extra = ({"chat_template_kwargs": {"enable_thinking": False}}
+                 if config.LLM_DISABLE_THINKING else {})
+        return f"{config.LLM_BASE_URL}/chat/completions", headers, config.LLM_MODEL, extra
+    if config.OPENROUTER_API_KEY:
+        return (_OPENROUTER_URL, {"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
+                config.OPENROUTER_MODEL, {})
+    return None
+
+
+def _chat(prompt: str, max_tokens: int = 900, system: str | None = None,
+          temperature: float = 0.3) -> str | None:
+    ep = _endpoint()
+    if ep is None:
         return None
+    url, headers, model, extra = ep
+    messages = ([{"role": "system", "content": system}] if system else []) + \
+        [{"role": "user", "content": prompt}]
     try:
         resp = requests.post(
-            _URL,
-            headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
-            json={
-                "model": config.OPENROUTER_MODEL,
-                "max_tokens": max_tokens,
-                "messages": [{"role": "user", "content": prompt}],
-            },
-            timeout=60,
+            url, headers=headers,
+            json={"model": model, "max_tokens": max_tokens, "temperature": temperature,
+                  "messages": messages, **extra},
+            timeout=config.LLM_TIMEOUT,
         )
         resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
+        msg = resp.json()["choices"][0]["message"]
+        text = (msg.get("content") or "").strip()
+        # 思考模型兜底: 若服务端没理会关思考开关, 剥掉 <think> 块
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+        return text or None
     except Exception as exc:  # noqa: BLE001 — AI 失败绝不影响交易
-        log.error("openrouter failed: %s", exc)
+        log.error("llm chat failed (%s): %s", url, exc)
         return None
+
+
+def chat_json(prompt: str, system: str | None = None, max_tokens: int = 700) -> dict | None:
+    """要求模型只输出一个 JSON 对象; 容忍 ```json 围栏和前后废话。解析失败返回 None。"""
+    prompt = prompt + "\n(JSON 字符串值内部不要出现英文双引号, 需要引用时用「」。)"
+    text = _chat(prompt, max_tokens=max_tokens, system=system, temperature=0.1)
+    if not text:
+        return None
+    m = re.search(r"\{.*\}", text, flags=re.S)
+    if not m:
+        log.warning("llm json: no object in %r", text[:200])
+        return None
+    raw = m.group(0)
+    for candidate in (raw, _repair_inner_quotes(raw)):
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+    log.warning("llm json: parse failed %r", text[:200])
+    return None
+
+
+_KV_LINE = re.compile(r'^(\s*"[^"]+"\s*:\s*")(.*)("\s*,?\s*)$')
+
+
+def _repair_inner_quotes(raw: str) -> str:
+    """本地模型常在中文字符串值里夹英文双引号 (如 "利好兑现"), 逐行把值内部的 " 转义。
+    只处理「一行一个 "key": "value"」的常见排版; 其余行原样保留。"""
+    out = []
+    for line in raw.splitlines():
+        mm = _KV_LINE.match(line)
+        if mm:
+            inner = mm.group(2).replace('\\"', '"').replace('"', '\\"')
+            line = mm.group(1) + inner + mm.group(3)
+        out.append(line)
+    return "\n".join(out)
 
 
 def _tavily_news(query: str, days: int = 2, max_results: int = 5) -> list[str]:
-    """Tavily 新闻检索 → 摘要片段列表。无密钥/失败返回空 (哨兵降级为纯价格描述)。"""
-    if not config.TAVILY_API_KEY:
-        return []
-    try:
-        resp = requests.post(
-            "https://api.tavily.com/search",
-            json={"api_key": config.TAVILY_API_KEY, "query": query, "topic": "news",
-                  "days": days, "max_results": max_results, "search_depth": "basic"},
-            timeout=20,
-        )
-        resp.raise_for_status()
-        return [f"[{r.get('title', '')}] {r.get('content', '')[:300]}"
-                for r in resp.json().get("results", [])]
-    except Exception as exc:  # noqa: BLE001
-        log.error("tavily search failed: %s", exc)
-        return []
+    """兼容旧调用名: 现走 data/news.py (DuckDuckGo → Tavily)。"""
+    return news.as_snippets(news.search(query, days=days, max_results=max_results))
 
 
 def explain_move(symbol: str, move_pct: float, last_price: float,

@@ -30,11 +30,22 @@ class BtParams:
     cost_bps: float = 10.0
     min_price: float = 20.0
     min_dollar_vol: float = 50e6
+    min_share_vol: float = 0
+    require_trend: bool = True  # False = 形态去掉趋势前提  # 20 日均成交量 (股) 门槛
     dist_throttle: int = 5
     allowed_setups: tuple = ("pullback_ma", "breakout_volume")
     min_rs: float | None = None  # 只做 63 日 RS ≥ min_rs 的强势股 (None = 不过滤)
     sector_top_k: int | None = None  # 只在行业动量前 K 名的行业里选 (None = 不过滤)
     breadth_floor: float | None = None  # 宇宙站上200日线占比低于此值 → risk_on 降档 (None=关)
+    regime_filter: bool = True  # False = 完全不看大盘状态, 永远 risk_on
+    spy200_gate: bool = True  # False = SPY 破 200 日线不再禁入场, 降为 caution (只做低吸, 仓位减半)
+    stop_gap_fill: bool = True  # 跳空击穿止损按开盘价成交 (False=旧口径按止损价, 仅用于复现历史数字)
+    universe: str = "sp500"  # 'sp500' = 当前 S&P 500 成分 | 'sp500+seed' = 再加 HIGH_VOL_SEED (幸存者偏差更重)
+    vp_filter: bool = False  # V1: 放量突破只在上方套牢盘 < 历史中位数时入场
+    avwap_filter: bool = False  # V2: 价格在锚定 VWAP (跳空放量事件日起) 下方的候选剔除
+    time_stop_after_t1: bool = True  # False = 已到 T1 的余仓不受时间止损 (让赢家跑, 只靠移动止损出场)
+    trail_atr_after_t1: float | None = None  # V3: T1 后取消 T2, 改 k×ATR 移动止损 (None=关)
+    min_atr_pct: float | None = None  # 高波动池: ATR14/close ≥ 此值才入选 (None=不过滤; 2026-12 重构)
     rank_by: str = "score"  # 'score' = setup 强度 | 'rs' = 相对强度动量 (v1 验证的排序)
 
     def to_dict(self) -> dict:

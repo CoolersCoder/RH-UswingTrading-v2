@@ -59,6 +59,8 @@ ALLOW_LIVE_TRADING = _flag("ALLOW_LIVE_TRADING", False)
 ALPACA_DATA_FEED = _str("ALPACA_DATA_FEED", "iex")
 
 # ---- 模式 ----
+REGIME_FILTER_ENABLED = _flag("REGIME_FILTER_ENABLED", True)  # false = 完全不看大盘状态, 永远全额部署含突破
+REGIME_SPY200_GATE = _flag("REGIME_SPY200_GATE", True)  # SPY 破 200 日线禁新入场; false = 降为 caution
 TRADE_MODE = _str("TRADE_MODE", "confirm")  # auto (纸面阶段) | confirm (半自动)
 
 # ---- 风控 (0 = 关闭该项) ----
@@ -95,7 +97,9 @@ DATABENTO_DATASET = _str("DATABENTO_DATASET", "EQUS.SUMMARY")
 
 # ---- 财报/开盘闸/相关性 (赢面加固) ----
 FINNHUB_API_KEY = _str("FINNHUB_API_KEY")
-EARNINGS_BLACKOUT_DAYS = _int("EARNINGS_BLACKOUT_DAYS", 5)  # 财报前 N 天不入场
+EARNINGS_BLACKOUT_DAYS = _int("EARNINGS_BLACKOUT_DAYS", 5)  # 财报前 N 天不入场 (0=关)
+EARNINGS_EXIT_ENABLED = _flag("EARNINGS_EXIT_ENABLED", True)  # 财报前一天 15:50 强平持仓
+EARNINGS_ALERT_DAYS = _int("EARNINGS_ALERT_DAYS", 14)  # 财报提醒窗口 (日历日): 窗口内生成 AI 财报简报
 OPEN_GAP_VETO_PCT = _num("OPEN_GAP_VETO_PCT", 0.01)  # SPY 低开超此值 → 当日禁入场
 MAX_PAIRWISE_CORR = _num("MAX_PAIRWISE_CORR", 0.70)  # 候选与持仓 63 日相关性上限
 SECTOR_TOP_K = _int("SECTOR_TOP_K", 3)  # 只在行业动量前 K 名的行业选股 (0=关); 回测验证 +40% 期望
@@ -105,7 +109,29 @@ VIX_STRESS_RATIO = _num("VIX_STRESS_RATIO", 1.0)  # VIX/VIX3M ≥ 此值 = 期�
 # ---- 可选 AI / 通知 ----
 OPENROUTER_API_KEY = _str("OPENROUTER_API_KEY")
 OPENROUTER_MODEL = _str("OPENROUTER_MODEL", "deepseek/deepseek-chat")
-TAVILY_API_KEY = _str("TAVILY_API_KEY")  # 异动哨兵/事件雷达的新闻检索
+TAVILY_API_KEY = _str("TAVILY_API_KEY")  # 新闻检索兜底 (主源 DuckDuckGo 免密钥)
+# 本地 LLM (OpenAI 兼容端点, 如 unsloth studio / llama.cpp)。配置了就优先于 OpenRouter。
+LLM_BASE_URL = _str("LLM_BASE_URL").rstrip("/")
+LLM_API_KEY = _str("LLM_API_KEY")
+LLM_MODEL = _str("LLM_MODEL", "qwen4")
+LLM_TIMEOUT = _num("LLM_TIMEOUT", 120)
+LLM_DISABLE_THINKING = _flag("LLM_DISABLE_THINKING", True)  # Qwen 类思考模型: 关思考, 否则 token 全耗在推理上
+NEWS_PROVIDER = _str("NEWS_PROVIDER", "duckduckgo")  # duckduckgo | tavily | off
+# ---- 高流动高波动观察名单 (2026-12 重构; 观察轨道, 不下单) ----
+WATCHLIST_N = _int("WATCHLIST_N", 10)
+MAIN_INCLUDE_HIGH_VOL_SEED = _flag("MAIN_INCLUDE_HIGH_VOL_SEED", False)  # 种子池进主策略 (须先过回测闸门)  # 每日观察名单只数
+POOL_MIN_PRICE = _num("POOL_MIN_PRICE", 10)
+POOL_MIN_DOLLAR_VOL = _num("POOL_MIN_DOLLAR_VOL", 100e6)  # 20 日均成交额门槛 (2026-12 按「好公司做波动」改 $100M)
+POOL_MIN_ATR_PCT = _num("POOL_MIN_ATR_PCT", 0.03)  # ATR14/close 门槛
+NEWS_JUDGE_ENABLED = _flag("NEWS_JUDGE_ENABLED", True)
+TIER2_N = _int("TIER2_N", 10)  # 第二级「可买可不买」最多列几只 (超出每日新开上限的合格候选)
+REQUIRE_TREND = _flag("REQUIRE_TREND", True)  # 形态的趋势前提 (回踩/突破要 价>50>200, 超跌要 >200MA); false = 去掉
+MIN_ATR_PCT = _num("MIN_ATR_PCT", 0)  # 主策略 ATR14/close 下限; 0 = 不限
+MIN_SHARE_VOL = _num("MIN_SHARE_VOL", 0)  # 主策略 20 日均成交量 (股) 门槛; 0 = 不限
+POOL_MIN_SHARE_VOL = _num("POOL_MIN_SHARE_VOL", 0)  # 20 日均成交量 (股) 门槛; 0 = 不限
+CATALYST_SCAN_N = _num("CATALYST_SCAN_N", 20)  # 潜力通道: 基本面未过的票里按波动取前 N 只做新闻研判
+CATALYST_MAX = _num("CATALYST_MAX", 5)  # 潜力通道最多收录几只
+FUND_FETCH_BUDGET_S = _num("FUND_FETCH_BUDGET_S", 900)  # 盘前单轮取基本面的时间预算 (秒); 缓存 7 天, 首轮之后基本全命中  # 观察名单逐只搜新闻 + 本地 LLM 研判
 SENTINEL_MOVE_ATR = _num("SENTINEL_MOVE_ATR", 2.0)  # 持仓异动阈值 (×ATR); 0=关
 NOTIFY_SMTP_HOST = _str("NOTIFY_SMTP_HOST")
 NOTIFY_SMTP_PORT = _int("NOTIFY_SMTP_PORT", 587)
@@ -116,6 +142,11 @@ NOTIFY_EMAIL_TO = _str("NOTIFY_EMAIL_TO")
 # 外部 dead man's switch (healthchecks.io 类): 每个健康监控 tick GET 一次此 URL,
 # 外部服务超时未收到即告警。机器睡眠/断网时本机发不出邮件, 这是唯一可靠的失联告警。
 HEARTBEAT_URL = _str("HEARTBEAT_URL")
+
+
+def ai_enabled() -> bool:
+    """有任一 LLM 后端可用 (本地优先, OpenRouter 兜底)。"""
+    return bool(LLM_BASE_URL or OPENROUTER_API_KEY)
 
 
 def halt_default() -> bool:
