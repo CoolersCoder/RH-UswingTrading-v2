@@ -149,7 +149,7 @@ def brief(symbol: str, today: str | None = None, force: bool = False) -> dict | 
         return {**cached, "days_to": days_to}
     reacts = past_reactions(sym, info.get("history") or [])
     st = stats(reacts, _atr_pct(sym))
-    snippets = news.as_snippets(news.search(f"{sym} earnings preview expectations", days=7,
+    snippets = news.as_snippets(news.search(f"{sym} earnings preview expectations", days=7, symbol=sym,
                                             max_results=8))
     out = {"symbol": sym, "next_date": nd[:10], "timing": info.get("timing"), "days_to": days_to,
            "eps_avg": info.get("eps_avg"), "eps_low": info.get("eps_low"),

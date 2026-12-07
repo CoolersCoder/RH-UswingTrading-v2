@@ -125,15 +125,15 @@ def _repair_inner_quotes(raw: str) -> str:
     return "\n".join(out)
 
 
-def _tavily_news(query: str, days: int = 2, max_results: int = 5) -> list[str]:
-    """兼容旧调用名: 现走 data/news.py (DuckDuckGo → Tavily)。"""
-    return news.as_snippets(news.search(query, days=days, max_results=max_results))
+def _tavily_news(query: str, days: int = 2, max_results: int = 5, symbol: str | None = None) -> list[str]:
+    """兼容旧调用名: 现走 data/news.py (给 symbol 时 Finnhub 主 + 关键词链补)。"""
+    return news.as_snippets(news.search(query, days=days, max_results=max_results, symbol=symbol))
 
 
 def explain_move(symbol: str, move_pct: float, last_price: float,
                  stop: float | None) -> str | None:
     """异动哨兵: 持仓大幅波动 → 搜新闻 → 一句人话解释。杀死恐慌, 不改变任何交易行为。"""
-    snippets = _tavily_news(f"{symbol} stock news today why moving", days=2)
+    snippets = _tavily_news(f"{symbol} stock news today why moving", days=2, symbol=symbol)
     news_block = "\n".join(snippets) if snippets else "（未检索到相关新闻）"
     prompt = (
         f"持仓 {symbol} 今日变动 {move_pct:+.1f}%（现价 {last_price:.2f}"
@@ -160,7 +160,7 @@ def event_radar(symbols: list[str]) -> str | None:
     all_snips: list[str] = []
     for sym in symbols[:8]:
         snips = _tavily_news(f"{sym} stock upcoming catalyst event FDA lawsuit offering",
-                             days=7, max_results=3)
+                             days=7, max_results=3, symbol=sym)
         if snips:
             all_snips.append(f"--- {sym} ---\n" + "\n".join(snips))
     if not all_snips:

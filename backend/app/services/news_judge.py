@@ -223,7 +223,8 @@ def judge_symbol(sym: str, f: dict) -> dict:
     LLM/新闻失败时返回 judgment=None (不否决, fail-open 只用于观察)。"""
     # 带公司名检索: 只用代码会搜歪 (HOOD→Fort Hood, AG→各种 AG 后缀公司, U→泛文)
     name = ((f.get("fundamentals") or {}).get("name") or "").split(",")[0].replace(" Inc.", "").strip()
-    rows = news.search(f"{name} {sym} stock" if name else f"{sym} stock", days=7, max_results=12)
+    rows = news.search(f"{name} {sym} stock" if name else f"{sym} stock", days=7, max_results=12,
+                       symbol=sym, name=name or None)
     rows, ctx = build_context(sym, f, rows)
     snippets = [("[观点] " if r.get("opinion") else "") + s for r, s in zip(rows, news.as_snippets(rows))]
     think = config.LLM_JUDGE_THINKING and (_judge_deadline is None or time.time() < _judge_deadline)
