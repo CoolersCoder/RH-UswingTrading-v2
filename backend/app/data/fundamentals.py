@@ -113,6 +113,32 @@ def gate(f: dict) -> tuple[bool, list[str]]:
     return (not why), why
 
 
+def market_cap(sym: str, fd: dict | None = None) -> float | None:
+    """市值 (美元): 优先用户每日 stockanalysis 快照 (7 天内, 比 yfinance 7 天缓存新), 其次 yfinance。"""
+    try:
+        from . import sa_snapshots
+
+        s = sa_snapshots.latest(sym)
+        if s and s.get("market_cap"):
+            return float(s["market_cap"])
+    except Exception:  # noqa: BLE001
+        log.warning("sa market_cap lookup failed for %s", sym, exc_info=True)
+    c = (fd or {}).get("market_cap")
+    return float(c) if c else None
+
+
+def below_min_cap(symbols, funds: dict[str, dict], min_cap: float) -> dict[str, float | None]:
+    """市值低于 min_cap 或查不到的 → {代码: 市值或 None}。min_cap<=0 时不过滤。"""
+    if not min_cap or min_cap <= 0:
+        return {}
+    out = {}
+    for s in symbols:
+        c = market_cap(s, funds.get(s))
+        if c is None or c < min_cap:
+            out[s] = c
+    return out
+
+
 def _fresh(sym: str) -> bool:
     c = db.get_kv(f"fund-{sym.upper()}")
     return bool(c) and not c.get("error") and time.time() - c.get("ts", 0) < _TTL

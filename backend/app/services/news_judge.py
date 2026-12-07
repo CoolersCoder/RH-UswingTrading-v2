@@ -342,8 +342,13 @@ def run_watchlist(day: str | None = None, all_bars: dict[str, pd.DataFrame] | No
         db.set_kv("watchlist_latest", prev)
         log.warning("watchlist %s: fundamentals missing %d/%d, kept previous list", day, n_err, len(lv))
         return prev
+    # 只做中大盘: 市值 < POOL_MIN_MARKET_CAP 或查不到的, 主名单和潜力通道都排除
+    small = fund_mod.below_min_cap(lv, funds, config.POOL_MIN_MARKET_CAP)
+    if small:
+        log.info("watchlist %s: market cap < %.1fB excluded: %s", day, config.POOL_MIN_MARKET_CAP / 1e9,
+                 ", ".join(f"{s}({'?' if c is None else f'{c / 1e9:.1f}B'})" for s, c in sorted(small.items())))
     items, stats = momentum.build_watchlist(all_bars, universe.sectors(), fundamentals=funds,
-                                            exclude=exclude)
+                                            exclude=exclude | set(small))
     etf_rank = momentum.theme_strength(all_bars, universe.THEME_ETFS)
 
     out = []
@@ -363,6 +368,7 @@ def run_watchlist(day: str | None = None, all_bars: dict[str, pd.DataFrame] | No
     radar = theme_radar(out + catalyst, etf_rank) if judge and config.ai_enabled() and out else None
     report = {"day": day, "signal_date": signal_date, "pool_size": stats.get("pool_size"),
               "fund_passed": stats.get("fund_passed"), "universe_size": len(all_bars),
+              "cap_excluded": sorted(small), "min_market_cap": config.POOL_MIN_MARKET_CAP,
               "etf_rank": etf_rank, "radar": radar, "items": out, "catalyst_items": catalyst,
               "catalyst_scanned": min(len(stats.get("fund_reject_reasons") or {}), int(config.CATALYST_SCAN_N)),
               "ts": time.time()}
